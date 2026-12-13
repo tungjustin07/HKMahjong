@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerReviewQuestion, reviewQuestions, type ReviewAskContext } from '../askReview';
+import { answerMoveQuestion, answerReviewQuestion, moveQuestions, reviewQuestions, type ReviewAskContext } from '../askReview';
 import { reviewPlay, type RecordedDecision } from '../playReview';
 import { GamePhase, GameState, Player } from '@/models/GameState';
 import { DragonTile, Tile, WindTile } from '@/models/Tile';
@@ -41,20 +41,54 @@ describe('answerReviewQuestion', () => {
     expect(lines[2]).toContain('Then Mei won off it.');
   });
 
-  it('replays the position when a tile is named with the move', () => {
+  it('weighs a named tile against the one thrown, in words', () => {
+    // Move 2 threw 1 Bamboo; 9 Bamboo was as fast. Mei won on the 1 Bamboo.
     const lines = answerReviewQuestion('What if I threw 9 Bamboo at move 2?', context());
-    expect(lines).toContain('**At that moment:**');
-    const replay = lines.slice(lines.indexOf('**At that moment:**') + 1).join(' ');
-    // Compared with the tile actually thrown (1 Bamboo), not the hint's runner-up.
-    expect(replay).toMatch(/\*\*Throw 9 Bamboo\*\*/);
-    expect(replay).toMatch(/\*\*Throw 1 Bamboo\*\*/);
+    expect(lines[0]).toBe('**9 Bamboo would have been just as good.**');
+    expect(lines[1]).toMatch(/^Throwing either left you 3 tiles from winning/);
+    expect(lines[2]).toMatch(/^It was no safer, though: 1 of the 4 9 Bamboo were in sight against 1 of 1 Bamboo/);
   });
 
-  it('compares the named tile with the one thrown, even when the hint also picked it', () => {
-    // Move 1 threw 9 Dot; 1 Bamboo was the hint's own pick.
-    const replay = answerReviewQuestion('what if I threw 1 bamboo at move 1', context()).join(' ');
-    expect(replay).toMatch(/\*\*Throw 1 Bamboo\*\*/);
-    expect(replay).toMatch(/\*\*Throw 9 Dot\*\*/);
+  it('says which throw was better when the named tile was faster', () => {
+    // Move 1 threw 9 Dot; 1 Bamboo was the faster throw.
+    const lines = answerReviewQuestion('what if I threw 1 bamboo at move 1', context());
+    expect(lines[0]).toBe('**Yes: 1 Bamboo was the better throw.**');
+    expect(lines[1]).toContain('Throwing 1 Bamboo would have left you 3 tiles from winning. Throwing 9 Dot left you 4 tiles from winning');
+  });
+
+  it('says so when the named tile was slower', () => {
+    expect(answerMoveQuestion(1, 'why not 4 bamboo?', context())[0]).toBe('**No: 9 Dot was the better throw here.**');
+  });
+
+  it('says when the named tile was not in hand', () => {
+    expect(answerMoveQuestion(1, 'why not red dragon?', context())[0]).toMatch(/^You didn't hold Red Dragon at move 1, so it wasn't a choice then\. You held: 4 Dot, /);
+  });
+
+  it('argues the verdict when the player pushes back', () => {
+    const lines = answerMoveQuestion(1, 'I think 9 Dot was fine', context());
+    expect(lines[0]).toBe('**The review stands: 1 Bamboo was the better throw.**');
+    expect(lines[1]).toContain('Throwing 9 Dot left you 4 tiles from winning');
+  });
+
+  it('explains, rather than agrees, when asked why about the tile thrown', () => {
+    expect(answerMoveQuestion(1, 'Why 9 Dot?', context())[0]).toMatch(/^\*\*Move 1: Discarded 9 Dot\*\*/);
+  });
+
+  it('defends a deal-in on its safety, not its speed', () => {
+    expect(answerMoveQuestion(2, "that wasn't a mistake", context())[0]).toMatch(/^\*\*The review stands\.\*\* 1 Bamboo was fine for your own hand, but it won the hand for someone else\./);
+  });
+
+  it('never answers with odds', () => {
+    const ctx = context();
+    const questions = ['why?', 'I think it was fine', 'why not 9 bamboo', 'why not 4 dot', 'why not 1 bamboo'];
+    for (const n of [1, 2]) for (const q of questions) {
+      expect(answerMoveQuestion(n, q, ctx).join(' '), `move ${n}: ${q}`).not.toMatch(/%/);
+    }
+  });
+
+  it('offers questions and push-back for each move', () => {
+    const ctx = context();
+    expect(moveQuestions(ctx.review.moves[0], ctx)).toEqual(['Why is this a mistake?', 'I think 9 Dot was fine', 'Why 1 Bamboo?']);
   });
 
   it('says when there is no such move', () => {

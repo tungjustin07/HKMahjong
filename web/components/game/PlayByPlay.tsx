@@ -1,8 +1,42 @@
 'use client';
 
-import type { PlayReview, Verdict } from '@/engine/playReview';
+import { useState } from 'react';
+import type { PlayReview, ReviewedMove, Verdict } from '@/engine/playReview';
+import { QuestionBox } from './AskBox';
 import { GameResultsSectionLabel } from './GameResultsChrome';
 import Emphasis from './Emphasis';
+
+/** Questions and push-back on single moves, when the review can answer them. */
+export interface MoveAsk {
+  chips: (m: ReviewedMove) => string[];
+  answer: (m: ReviewedMove, question: string) => string[];
+}
+
+function AskToggle({ m, open, onToggle }: { m: ReviewedMove; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`Ask about move ${m.number}`}
+      onClick={onToggle}
+      className="ml-auto min-h-8 rounded-full border border-info/60 px-3 text-xs font-semibold text-info"
+    >
+      {open ? 'Close' : 'Ask'}
+    </button>
+  );
+}
+
+function AskPanel({ m, ask }: { m: ReviewedMove; ask: MoveAsk }) {
+  return (
+    <QuestionBox
+      label={`Ask about move ${m.number}`}
+      placeholder="Ask or push back"
+      chips={ask.chips(m)}
+      answer={q => ask.answer(m, q)}
+      className="mt-2 space-y-2 border-t border-border/60 pt-2"
+    />
+  );
+}
 
 const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   best: { label: 'Best', cls: 'bg-success text-success-foreground' },
@@ -32,10 +66,13 @@ function List({ title, items }: { title: string; items: string[] }) {
  * that moment. `outcome` ("You won", "Hana won") heads the summary; `expanded`
  * opens the move list; `winNote` says what the winning tile finished.
  */
-export default function PlayByPlay({ review, outcome, expanded = false, winNote }: {
-  review: PlayReview; outcome?: string; expanded?: boolean; winNote?: string;
+export default function PlayByPlay({ review, outcome, expanded = false, winNote, ask }: {
+  review: PlayReview; outcome?: string; expanded?: boolean; winNote?: string; ask?: MoveAsk;
 }) {
+  // One move's questions open at a time, below that move's own explanation.
+  const [openMove, setOpenMove] = useState<number | null>(null);
   if (review.moves.length === 0) return null;
+  const toggle = (n: number) => setOpenMove(o => (o === n ? null : n));
   const { tally } = review;
   return (
     <div className="mb-4 space-y-3 text-left" data-testid="play-by-play">
@@ -59,8 +96,10 @@ export default function PlayByPlay({ review, outcome, expanded = false, winNote 
                 <span className="font-semibold">{m.number}. {m.played}</span>
                 <span className={`rounded px-1.5 py-px text-[10px] uppercase tracking-wide ${VERDICT.best.cls}`}>Mahjong</span>
                 <span className="text-muted-foreground">{m.wallLeft} in wall</span>
+                {ask && <AskToggle m={m} open={openMove === m.number} onToggle={() => toggle(m.number)} />}
               </div>
               <p className="mt-1 leading-snug text-muted-foreground"><Emphasis text={winNote ?? m.why} /></p>
+              {ask && openMove === m.number && <AskPanel m={m} ask={ask} />}
             </li>
           ) : (
             <li key={m.number} className="rounded-md border border-border/30 p-2 font-sans text-xs md:text-sm">
@@ -72,6 +111,7 @@ export default function PlayByPlay({ review, outcome, expanded = false, winNote 
                 {/* A throw that lost the hand isn't judged on speed: the % would read as praise. */}
                 {m.dealtIn ? <span className="font-semibold text-accent">Dealt in</span> : <span className="tabular-nums">{m.efficiency}%</span>}
                 <span className="text-muted-foreground">{m.wallLeft} in wall · {away(m.shanten)}</span>
+                {ask && <AskToggle m={m} open={openMove === m.number} onToggle={() => toggle(m.number)} />}
               </div>
               {/* Best and good moves need no explanation: the move line is enough. */}
               {m.story && (
@@ -80,6 +120,7 @@ export default function PlayByPlay({ review, outcome, expanded = false, winNote 
                   <p className="mt-1 leading-snug text-muted-foreground"><Emphasis text={m.story} /></p>
                 </>
               )}
+              {ask && openMove === m.number && <AskPanel m={m} ask={ask} />}
             </li>
           ))}
         </ol>

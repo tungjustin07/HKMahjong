@@ -202,6 +202,50 @@ function discardStory(tile: Tile, chosen: DiscardOption, best: DiscardOption, po
   return parts.join(' ');
 }
 
+export interface ThrowComparison {
+  /** The faster throw, or null when the two were as good as each other. */
+  better: DiscardOption | null;
+  /** What each throw did to the hand, told without odds. */
+  story: string;
+}
+
+/**
+ * Two throws from the same position, weighed in plain words: which kept the
+ * hand closer to winning and which draws each one gave up. Null when either
+ * tile wasn't in the hand.
+ */
+export function compareThrows(d: RecordedDecision, a: number, b: number): ThrowComparison | null {
+  const position = positionFromState(d.state, d.playerIndex);
+  const options = analyzeDiscards(position);
+  const [oa, ob] = [a, b].map(k => options.find(o => kindOf(o.tile) === k));
+  if (!oa || !ob) return null;
+  const tie = oa.shanten === ob.shanten && oa.tiles === ob.tiles;
+  if (tie && oa.faanValue !== ob.faanValue) {
+    // Same speed: the review keeps the tile whose pung would score.
+    const [keep, toss] = oa.faanValue > ob.faanValue ? [oa, ob] : [ob, oa];
+    return {
+      better: toss,
+      story: `Both left you ${awayText(oa.shanten)} with the same draws helping, but a pung of ${tileLabel(keep.tile)} scores ${keep.faanValue} faan and ${tileLabel(toss.tile)} scores nothing, so ${tileLabel(toss.tile)} was the one to let go. **On a tie, throw the tile that scores nothing.**`,
+    };
+  }
+  if (tie) {
+    const ra = tileRole(oa.tile, position.hand, position);
+    const rb = tileRole(ob.tile, position.hand, position);
+    return {
+      better: null,
+      story: `Throwing either left you ${awayText(oa.shanten)}, and the same number of draws would have helped. ${tileLabel(oa.tile)}: ${ra.short}. ${tileLabel(ob.tile)}: ${rb.short}.`,
+    };
+  }
+  const aFirst = oa.shanten < ob.shanten || (oa.shanten === ob.shanten && oa.tiles > ob.tiles);
+  const [better, worse] = aFirst ? [oa, ob] : [ob, oa];
+  return { better, story: discardStory(worse.tile, worse, better, position) };
+}
+
+/** Copies of a tile in sight at this move, the safety measure the review uses. */
+export function copiesInSight(d: RecordedDecision, kind: number): number {
+  return positionFromState(d.state, d.playerIndex).visible[kind];
+}
+
 function safestSameSpeed(options: DiscardOption[], best: DiscardOption, visible: number[]): DiscardOption | undefined {
   return options
     .filter(o => o.shanten === best.shanten)

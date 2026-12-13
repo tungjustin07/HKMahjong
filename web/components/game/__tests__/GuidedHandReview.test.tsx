@@ -130,3 +130,21 @@ it('answers a typed question about a move of the hand', () => {
   expect(box).toHaveTextContent('Better: Discard 1 Bamboo.');
   expect(screen.getByText('Auto next hand paused.')).toBeInTheDocument();
 });
+
+it('lets the player question or push back on any single move', () => {
+  const hand: Tile[] = [
+    dot(4), dot(4, 2), dot(7), dot(9), bam(1), bam(4), bam(4, 2), bam(4, 3),
+    bam(6), bam(7), bam(9), char(6), char(6, 2), dragonTile(DragonTile.GREEN),
+  ];
+  const before = makeState('review-move-ask', [makePlayer({ id: 'me', name: 'You', hand }), ...rivals()]);
+  recordMove(before, 'me', { type: 'DISCARD', tile: hand[8] }); // 6 Bamboo, where 1 Bamboo was better
+  render(<GuidedHandReview gameState={{ ...before, phase: GamePhase.FINISHED, winnerId: 'p2' }} humanPlayerId="me" onContinue={() => {}} />);
+
+  const toggle = screen.getByRole('button', { name: 'Ask about move 1' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  const box = screen.getByRole('region', { name: 'Ask about move 1' });
+  fireEvent.click(screen.getByRole('button', { name: 'I think 6 Bamboo was fine' }));
+  expect(box).toHaveTextContent('The review stands: 1 Bamboo was the better throw.');
+  expect(box).not.toHaveTextContent('%');
+});

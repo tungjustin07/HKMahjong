@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { GameState } from '@/models/GameState';
 import { reviewPlay } from '@/engine/playReview';
 import { summarizeWin } from '@/engine/winSummary';
-import { answerReviewQuestion, reviewQuestions } from '@/engine/askReview';
+import { answerMoveQuestion, answerReviewQuestion, moveQuestions, reviewQuestions } from '@/engine/askReview';
 import { movesFor } from '@/lib/decisionLog';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { GameResultsOverlay, GameResultsSectionLabel, GameResultsSheet } from './GameResultsChrome';
@@ -71,7 +71,13 @@ export default function GuidedHandReview({ gameState, humanPlayerId, onContinue,
       >
         {win && <WinningHand summary={win} />}
         {review && review.moves.length > 0 ? (
-          <PlayByPlay review={review} outcome={outcome} expanded winNote={win?.lines[1]} />
+          <PlayByPlay
+            review={review}
+            outcome={outcome}
+            expanded
+            winNote={win?.lines[1]}
+            ask={askCtx ? { chips: m => moveQuestions(m, askCtx), answer: (m, q) => answerMoveQuestion(m.number, q, askCtx) } : undefined}
+          />
         ) : (
           <p className="mb-4 font-sans text-sm">{outcome}. No moves of yours were recorded this hand.</p>
         )}

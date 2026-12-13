@@ -5,9 +5,10 @@
  * Questions about one move replay that position through the live coach, so
  * every count is the one the player faced at the time.
  */
-import { answerQuestion, tilesIn } from './askCoach';
-import { kindOf, prototypeOf, tileLabel } from './efficiency';
-import type { PlayReview, ReviewedMove } from './playReview';
+import { tilesIn } from './askCoach';
+import { awayText, tileRole } from './coachText';
+import { kindOf, positionFromState, prototypeOf, tileLabel } from './efficiency';
+import { compareThrows, copiesInSight, type PlayReview, type RecordedDecision, type ReviewedMove } from './playReview';
 import type { WinSummary } from './winSummary';
 import type { GameState } from '@/models/GameState';
 
@@ -28,10 +29,110 @@ function header(m: ReviewedMove): string {
   return `**Move ${m.number}: ${m.played}** (${verdict}), with ${m.wallLeft} tiles left in the wall.`;
 }
 
+const nameOf = (kind: number) => tileLabel(prototypeOf(kind));
+const betterKind = (m: ReviewedMove) => (m.better?.startsWith('Discard ') ? tilesIn(m.better)[0] : undefined);
+
+/** Why a move was judged as it was, in words: the review's story, or one told from the position. Never odds. */
+function why(m: ReviewedMove, d: RecordedDecision | undefined, winNote?: string): string[] {
+  if (m.tags.includes('won')) return [winNote ?? m.why];
+  if (m.story) return [m.story];
+  if (d?.action.type === 'DISCARD') {
+    const thrown = kindOf(d.action.tile);
+    const alt = betterKind(m);
+    const compared = alt !== undefined ? compareThrows(d, thrown, alt) : null;
+    if (compared) return [compared.story];
+    const position = positionFromState(d.state, d.playerIndex);
+    return [`${tileRole(d.action.tile, position.hand, position).long} Throwing it kept you ${awayText(m.shanten)}, and no other throw got you closer or left more draws that help.`];
+  }
+  return [m.why];
+}
+
 /** The review's own account of a move: what was better and why. */
-function account(m: ReviewedMove, winNote?: string): string[] {
-  if (m.tags.includes('won')) return [header(m), winNote ?? m.why];
-  return [header(m), ...(m.better ? [`Better: ${m.better}.`] : []), m.story ?? m.why];
+function account(m: ReviewedMove, d: RecordedDecision | undefined, winNote?: string): string[] {
+  return [header(m), ...(m.better && !m.tags.includes('won') ? [`Better: ${m.better}.`] : []), ...why(m, d, winNote)];
+}
+
+/** Disagreeing with the verdict: "I think 6 Bamboo was fine", "that wasn't a mistake". */
+const PUSHBACK = /\b(fine|good|right|ok|okay|correct|disagree|wrong|not (a )?(mistake|bad)|wasn't|was not|isn't|i think|i'd|i would|should(n't)? have|better)\b/;
+
+/**
+ * A question or push-back about one move. Naming another tile weighs it against
+ * the one thrown; defending the throw gets the verdict argued or conceded.
+ */
+export function answerMoveQuestion(number: number, question: string, ctx: ReviewAskContext): string[] {
+  const m = ctx.review.moves[number - 1];
+  if (!m) return [`There's no move ${number}: you made ${ctx.review.moves.length} move${ctx.review.moves.length === 1 ? '' : 's'} this hand, numbered in the play-by-play.`];
+  const d = ctx.review.positions[number - 1];
+  const q = question.toLowerCase().replace(/[’']/g, "'").replace(/\b(?:move|turn|play|step|#)\s*(?:no\.?|number)?\s*\d{1,3}\b/g, '');
+  const winNote = ctx.win?.lines[1];
+  const kinds = tilesIn(q);
+  if (m.tags.includes('won') || d?.action.type !== 'DISCARD') return account(m, d, winNote);
+
+  const thrown = kindOf(d.action.tile);
+  const thrownName = nameOf(thrown);
+  const alt = betterKind(m);
+  // "Why 6 Bamboo?" asks for the reason; "I think 6 Bamboo was fine" argues with it.
+  const defending = !/^\s*why\b/.test(q) && PUSHBACK.test(q) && (!kinds.length || kinds[0] === thrown);
+  if (kinds[0] === thrown && !defending) return account(m, d);
+
+  if (defending) {
+    if (m.dealtIn) {
+      return [
+        alt !== undefined ? `**The review stands.** ${thrownName} was fine for your own hand, but it won the hand for someone else.` : `**Fair point.** ${thrownName} was as safe as anything you held: it was bad luck.`,
+        ...why(m, d),
+      ];
+    }
+    if (alt === undefined) return [`**Agreed: ${thrownName} was the right throw.**`, ...why(m, d)];
+    const c = compareThrows(d, thrown, alt);
+    if (!c) return account(m, d);
+    if (!c.better) return [`**Fair point: ${thrownName} was just as good as ${nameOf(alt)}.**`, c.story];
+    const verdict = `**The review stands: ${nameOf(alt)} was the better throw.**`;
+    // The move's note already tells this story on screen: give the gist, not a second copy.
+    return c.story === m.story ? [verdict, `In short: ${gist(c.story)}`] : [verdict, c.story];
+  }
+
+  if (!kinds.length) return account(m, d);
+  const asked = kinds[0];
+  const askedName = nameOf(asked);
+  const c = compareThrows(d, asked, thrown);
+  if (!c) return [`You didn't hold ${askedName} at move ${number}, so it wasn't a choice then. You held: ${handNames(d)}.`];
+  const lines = !c.better
+    ? [`**${askedName} would have been just as good.**`, c.story]
+    : kindOf(c.better.tile) === asked
+      ? [`**Yes: ${askedName} was the better throw.**`, c.story]
+      : [`**No: ${thrownName} was the better throw here.**`, c.story];
+  if (m.dealtIn) {
+    const [sa, st] = [copiesInSight(d, asked), copiesInSight(d, thrown)];
+    lines.push(sa > st
+      ? `It was also safer: ${sa} of the 4 ${askedName} were in sight against ${st} of ${thrownName}, so fewer players could have been waiting on it.`
+      : `It was no safer, though: ${sa} of the 4 ${askedName} were in sight against ${st} of ${thrownName}.`);
+  }
+  return lines;
+}
+
+/** The sentence that says what the throw cost, from a story told by the review. */
+function gist(story: string): string {
+  return story.match(/(Throwing [^.]+ would have left you [^.]+\. Throwing [^.]+ left you [^,.]+)|(Both throws left you [^.]+\.)/)?.[0]?.replace(/,?$/, '.') ?? story;
+}
+
+function handNames(d: RecordedDecision): string {
+  const seen = new Set<number>();
+  return d.state.players[d.playerIndex].hand
+    .filter(t => !seen.has(kindOf(t)) && seen.add(kindOf(t)))
+    .map(tileLabel).join(', ');
+}
+
+/** One-tap questions for a single move. */
+export function moveQuestions(m: ReviewedMove, ctx: ReviewAskContext): string[] {
+  if (m.tags.includes('won')) return ['What did that tile finish?'];
+  const d = ctx.review.positions[m.number - 1];
+  if (d?.action.type !== 'DISCARD') return ['Why?'];
+  const thrown = tileLabel(d.action.tile);
+  const alt = betterKind(m);
+  return [
+    m.verdict === 'best' ? `Why ${thrown}?` : `Why is this ${m.verdict === 'mistake' ? 'a mistake' : 'not the best'}?`,
+    ...(alt !== undefined ? [`I think ${thrown} was fine`, `Why ${nameOf(alt)}?`] : []),
+  ];
 }
 
 const mentions = (m: ReviewedMove, kind: number) =>
@@ -54,22 +155,7 @@ export function answerReviewQuestion(question: string, ctx: ReviewAskContext): s
   const you = winner && finalState.players.indexOf(winner) === ctx.playerIndex;
 
   const number = moveNumberIn(q);
-  if (number !== undefined) {
-    const m = moves[number - 1];
-    if (!m) return [`There's no move ${number}: you made ${moves.length} move${moves.length === 1 ? '' : 's'} this hand, numbered in the play-by-play.`];
-    const lines = account(m, winNote);
-    // A tile named alongside the move: replay that position and compare, as the live coach would have.
-    const d = review.positions[number - 1];
-    const asked = tilesIn(q.replace(/\b(?:move|turn|play|step|#)\s*(?:no\.?|number)?\s*\d{1,3}\b/, ''));
-    if (d && asked.length && !m.tags.includes('won')) {
-      // On a discard, weigh the named tile against the one actually thrown, not against the hint's runner-up.
-      const thrown = d.action.type === 'DISCARD' ? d.action.tile : undefined;
-      const compare = thrown && kindOf(thrown) !== asked[0] ? `${tileLabel(prototypeOf(asked[0]))} vs ${tileLabel(thrown)}` : question;
-      const replay = answerQuestion(compare, { state: d.state, playerIndex: d.playerIndex, claims: d.claims });
-      lines.push('**At that moment:**', ...replay);
-    }
-    return lines;
-  }
+  if (number !== undefined) return answerMoveQuestion(number, question, ctx);
 
   if (/\b(how|why) did .*\b(win|won)\b|\bwinning (hand|tile)\b|\bmahjong\b|\bhow .*\bwin\b|\bwho won\b/.test(q)) {
     if (!win) return ['Nobody won: the wall ran out before anyone finished a hand.'];
@@ -87,7 +173,7 @@ export function answerReviewQuestion(question: string, ctx: ReviewAskContext): s
     }
     const top = worst[0];
     const rest = worst.slice(1, 3).map(m => `Move ${m.number}: ${m.played}${m.better ? ` (better: ${m.better})` : ''}.`);
-    return [...account(top), ...(rest.length ? [`Also worth a look: ${rest.join(' ')}`] : [])];
+    return [...account(top, review.positions[top.number - 1]), ...(rest.length ? [`Also worth a look: ${rest.join(' ')}`] : [])];
   }
 
   if (/\b(best|good|well|right)\b/.test(q) && !/\bwhy\b/.test(q)) {
@@ -117,7 +203,8 @@ export function answerReviewQuestion(question: string, ctx: ReviewAskContext): s
     const hits = moves.filter(m => mentions(m, kind));
     const winTile = finalState.winningTile && kindOf(finalState.winningTile) === kind && winNote ? [winNote] : [];
     if (!hits.length) return [`You never threw, claimed or passed on ${name} this hand.`, ...winTile];
-    if (hits.length === 1) return hits[0].tags.includes('won') ? account(hits[0], winNote) : [...account(hits[0]), ...winTile];
+    const h = hits[0];
+    if (hits.length === 1) return h.tags.includes('won') ? account(h, undefined, winNote) : [...account(h, review.positions[h.number - 1]), ...winTile];
     return [
       `${name} came up in ${hits.length} of your moves:`,
       ...hits.map(m => `Move ${m.number}: ${m.played} (${m.dealtIn ? 'dealt in' : VERDICT_WORD[m.verdict]}).`),

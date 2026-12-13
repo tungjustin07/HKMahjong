@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { efficiencyScore, lostDraws, reviewPlay, RecordedDecision } from '../playReview';
+import { compareThrows, efficiencyScore, lostDraws, reviewPlay, RecordedDecision } from '../playReview';
 import { GamePhase, GameState, Player } from '@/models/GameState';
 import { DragonTile, Tile, WindTile } from '@/models/Tile';
+import { kindOf } from '../efficiency';
 import { bam, char, dot, dragonTile, makePlayer, windTile } from './testHelpers';
 
 function makeGameState(overrides: Partial<GameState> & { players: Player[] }): GameState {
@@ -162,5 +163,18 @@ describe('reviewPlay', () => {
     const review = reviewPlay([{ state, playerIndex: 1, action: { type: 'DISCARD', tile: windTile(WindTile.EAST) }, claims: [] }], state, 0);
     expect(review.moves).toHaveLength(0);
     expect(review.averageEfficiency).toBe(100);
+  });
+});
+
+describe('compareThrows', () => {
+  it('on a tie in speed, throws the tile whose pung would not score', () => {
+    const north = windTile(WindTile.NORTH);
+    const green = dragonTile(DragonTile.GREEN);
+    const tiles = [dot(4), dot(4, 2), dot(7), north, bam(1), bam(4), bam(4, 2), bam(4, 3), bam(6), bam(7), bam(9), char(6), char(6, 2), green];
+    const state = makeGameState({ players: [makePlayer({ id: 'me', name: 'You', hand: tiles }), ...rivals()] });
+    const d: RecordedDecision = { state, playerIndex: 0, action: { type: 'DISCARD', tile: green }, claims: [] };
+    const c = compareThrows(d, kindOf(green), kindOf(north))!;
+    expect(c.better && kindOf(c.better.tile)).toBe(kindOf(north));
+    expect(c.story).toContain('a pung of Green Dragon scores 1 faan and North Wind scores nothing, so North Wind was the one to let go');
   });
 });
