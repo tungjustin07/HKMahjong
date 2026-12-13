@@ -1,0 +1,46 @@
+# Bundle weekly web upgrades together. Dependabot groups urgent security
+# updates separately so they can arrive before the next scheduled run.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 1
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+      web-dependencies:
+        applies-to: version-updates
+        patterns: ["*"]
+
+    ignore:
+      # Both verified broken against this codebase on 2026-08-19, by upgrading
+      # and reverting rather than by reputation. Remove these entries once
+      # eslint-config-next ships compatible transitive deps.
+      - dependency-name: eslint
+        versions: [">=10.0.0"]   # eslint-plugin-react crashes in usedPropTypes
+      # The real ceiling is typescript-eslint's peer range, currently
+      # >=4.8.4 <6.1.0 — not the major boundary. 6.0.x is verified working;
+      # 6.1 will break exactly as 7.0 did ("typescript-eslint does not
+      # support TS 7.0"), so pin to the range rather than the major.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+
+      # @types/node should track the Node version CI actually runs, not the
+      # newest published. Typing against a newer runtime lets code compile
+      # against APIs that are not there at execution time.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]

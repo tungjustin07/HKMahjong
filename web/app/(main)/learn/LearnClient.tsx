@@ -1,0 +1,188 @@
+'use client';
+
+
+import Link from 'next/link';
+import ChowLesson from './ChowLesson';
+import { AllLevels } from '@/content';
+import useCompletedLessons from '@/hooks/useCompletedLessons';
+import { nextForCredit } from './courseProgress';
+import { Meter } from '@/components/ui/meter';
+
+/**
+ * Top-level path visualization, derived from level data so it cannot drift.
+ *
+ * This was previously a hardcoded literal whose last step was "Full Game" — a
+ * level that has never existed. The comment above it claimed it was "pulled
+ * from level data", which made the drift invisible to anyone who read it and
+ * believed it. Deriving it for real is the only way that comment becomes true.
+ */
+const PATH_STEPS: string[] = AllLevels.map(level => level.title);
+
+
+export default function LearnPage() {
+  const { completedLessons } = useCompletedLessons();
+
+
+  const next = nextForCredit(completedLessons);
+
+  const getLevelProgress = (levelId: number) => {
+    const level = AllLevels.find(l => l.id === levelId);
+    if (!level) return { completed: 0, total: 0, percent: 0 };
+    const completed = level.lessons.filter(l => completedLessons.includes(l.id)).length;
+    return {
+      completed,
+      total: level.lessons.length,
+      percent: (completed / level.lessons.length) * 100,
+    };
+  };
+
+  const totalCompleted = AllLevels.reduce((sum, level) => sum + getLevelProgress(level.id).completed, 0);
+  const totalLessons = AllLevels.reduce((sum, l) => sum + l.lessons.length, 0);
+  const overallProgress = (totalCompleted / totalLessons) * 100;
+
+  return (
+    <div className="min-h-screen">
+      <h1 className="mb-4 font-display text-2xl">Learn Hong Kong Mahjong</h1>
+      <ChowLesson />
+      <div className="px-4 pt-6">
+        <h2 className="mb-3 font-display text-xl">Your course</h2>
+        <p className="mb-4 text-sm">Read any lesson for free. Complete lessons in order to earn course credit.</p>
+        <Meter value={overallProgress} size="md" tone="highlight" label="Overall progress" />
+        <p className="mt-2 text-sm text-foreground/80">
+          {totalCompleted}/{totalLessons} lessons completed across {AllLevels.length} levels
+        </p>
+      </div>
+
+      {/* Level Grid */}
+      <div className="p-4 space-y-3">
+        <div className="ds-card p-4 border-info/40 bg-info/5">
+          <p className="font-display text-[10px] text-info tracking-wider mb-2">YOUR PATH</p>
+          <p className="font-sans text-sm text-muted-foreground leading-relaxed">
+            {PATH_STEPS.join(' → ')}
+          </p>
+        </div>
+        {AllLevels.map((level, index) => {
+          const unlocked = !next || level.id <= next.level.id;
+          const progress = getLevelProgress(level.id);
+          const isComplete = progress.completed === progress.total;
+
+          return (
+            <Link
+              key={level.id}
+              href={`/learn/${level.id}`}
+              prefetch={false}
+              data-testid="learn-level-card"
+              className={`block ds-card p-5 transition-colors ${
+                isComplete ? 'border-success/50' : 'hover:border-info/50'
+              }`}
+            >
+              <LevelCard
+                level={level}
+                progress={progress}
+                unlocked={unlocked}
+                isComplete={isComplete}
+                previousLevelTitle={index > 0 ? AllLevels[index - 1]?.title : undefined}
+              />
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* All Complete */}
+      {totalCompleted === totalLessons && (
+        <div className="mx-4 ds-card p-8 text-center mb-8 border-highlight">
+          <p className="text-5xl mb-2">🏆</p>
+          <p className="font-display text-sm text-highlight ds-text-glow mb-1">All Levels Complete!</p>
+          <p className="text-base text-muted-foreground font-sans">
+            You&apos;ve mastered Hong Kong Mahjong. Time to play!
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LevelCard({
+  level,
+  progress,
+  unlocked,
+  isComplete,
+  previousLevelTitle,
+}: {
+  level: { id: number; title: string; description: string; lessons: { id: string }[]; recommendedAction?: string };
+  progress: { completed: number; total: number; percent: number };
+  unlocked: boolean;
+  isComplete: boolean;
+  previousLevelTitle?: string;
+}) {
+  const minutes = Math.max(level.lessons.length * 2, 5);
+  return (
+    <div className="flex items-center">
+      {/* Level number */}
+      <div
+        className={`w-12 h-12 rounded-lg flex items-center justify-center mr-4 shrink-0 ${
+          isComplete
+            ? 'bg-success'
+            : !unlocked
+              ? 'bg-muted-foreground/30'
+              : 'bg-info'
+        }`}
+      >
+        {isComplete ? (
+          <span className="text-xl font-bold text-black">✓</span>
+        ) : (
+          <span className={`font-display text-sm ${!unlocked ? 'text-muted-foreground' : 'text-black'}`}>
+            {level.id}
+          </span>
+        )}
+      </div>
+
+      {/* Info */}
+      <div className="flex-1 min-w-0">
+        <p className={`text-[17px] font-sans mb-0.5 ${!unlocked ? 'text-muted-foreground' : 'text-foreground'}`}>
+          {level.title}
+        </p>
+        <p className="text-sm font-sans mb-1 text-muted-foreground">
+          {level.description}
+        </p>
+        {unlocked && level.recommendedAction && (
+          <p
+            className="text-xs font-sans italic text-info mb-1.5"
+            data-testid={`recommended-action-${level.id}`}
+          >
+            {level.recommendedAction}
+          </p>
+        )}
+        <p className={`text-xs font-sans mb-2 ${!unlocked ? 'text-muted-foreground' : 'text-highlight'}`}>
+          {unlocked
+            ? `${level.lessons.length} lessons · ~${minutes} min`
+            : `Credit Locked — complete “${previousLevelTitle}” to unlock.`}
+        </p>
+
+        {/* Progress bar */}
+        {unlocked && (
+          <div className="flex items-center gap-2">
+            <Meter
+              className="flex-1"
+              value={progress.percent}
+              tone={isComplete ? 'success' : 'info'}
+              label={`${level.title} progress`}
+            />
+            <span className="text-xs text-muted-foreground font-sans shrink-0">
+              {progress.completed}/{progress.total}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Arrow / Lock */}
+      <div className="ml-2">
+        {unlocked ? (
+          <span className="text-3xl text-info font-light">›</span>
+        ) : (
+          <span className="text-sm text-info">Read →</span>
+        )}
+      </div>
+    </div>
+  );
+}
