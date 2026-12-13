@@ -4,6 +4,7 @@ import React from 'react';
 import { TutorAdvice } from '@/engine/types';
 import { Sparkles, Lightbulb, Info, GraduationCap } from 'lucide-react';
 import UncleGamCoach, { type LiveTipCoachContext } from './UncleGamCoach';
+import AdviceDetails from './AdviceDetails';
 
 interface TutorPanelProps {
   advice: TutorAdvice | null;
@@ -54,6 +55,12 @@ export default function TutorPanel({ advice, coachContext }: TutorPanelProps) {
             <p className="font-sans text-xs leading-relaxed text-foreground/95 md:text-sm">
               {advice.message}
             </p>
+            {(advice.details?.length || advice.options?.length) ? (
+              <details className="font-sans text-xs leading-relaxed text-foreground/95 md:text-sm">
+                <summary className="cursor-pointer py-1 font-semibold">Why this move</summary>
+                <AdviceDetails advice={advice} className="pt-1" />
+              </details>
+            ) : null}
             {coachContext && (
               <UncleGamCoach
                 key={advice.message}

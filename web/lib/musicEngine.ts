@@ -34,6 +34,8 @@ export interface MusicTrack {
    * only: bass, pads and drums.
    */
   harmony?: Harmony;
+  /** Per-channel timbre for this track, over CHANNEL_CONFIG. */
+  voices?: Partial<Record<Channel, Partial<ChannelConfig>>>;
 }
 
 const midiToFreq = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
@@ -72,6 +74,8 @@ export interface Harmony {
   /** Octave offsets for the generated lead and arpeggio. */
   leadOctave: number;
   arpOctave: number;
+  /** 'lofi' swaps the busy chiptune ornament for rolled chords and a slow melody. */
+  style?: 'lofi';
 }
 
 /** Chord tones for a scale degree: root, third and fifth stacked in-scale. */
@@ -93,6 +97,7 @@ function chordTones(h: Harmony, degree: number): number[] {
  * never stops is what makes a loop feel like a loop.
  */
 export function ornament(h: Harmony, totalSteps: number, rng: Rng): PatternNote[] {
+  if (h.style === 'lofi') return lofiOrnament(h, totalSteps, rng);
   const out: PatternNote[] = [];
   const bars = Math.floor(totalSteps / h.barSteps);
 
@@ -122,6 +127,45 @@ export function ornament(h: Harmony, totalSteps: number, rng: Rng): PatternNote[
       const dur = rng() < 0.3 ? 4 : rng() < 0.6 ? 3 : 2;
       out.push([step, pitch + h.leadOctave * 12, dur, 'lead']);
       step += dur + (rng() < 0.35 ? 2 : 0); // occasional breath
+    }
+  }
+  return out;
+}
+
+/**
+ * The lofi set's ornament: a rolled chord at the top of each bar, plucked low
+ * to high and left to ring the way a guzheng is played, under a slow melody
+ * that walks the pentatonic scale a step at a time and rests often. Stepwise
+ * motion on five notes, with phrases coming home to the tonic, is most of
+ * what makes a tune sound Chinese; the slow pulse and soft voices do the rest.
+ */
+export function lofiOrnament(h: Harmony, totalSteps: number, rng: Rng): PatternNote[] {
+  const out: PatternNote[] = [];
+  const bars = Math.floor(totalSteps / h.barSteps);
+  const n = h.scale.length;
+  const pitchAt = (i: number) => h.root + h.scale[((i % n) + n) % n] + Math.floor(i / n) * 12 + h.leadOctave * 12;
+  let pos = n; // the tonic, an octave above the root
+
+  for (let bar = 0; bar < bars; bar++) {
+    const base = bar * h.barSteps;
+    const tones = chordTones(h, h.progression[bar % h.progression.length]);
+    [...tones, tones[0] + 12].forEach((tone, i) => {
+      out.push([base + i, tone + h.arpOctave * 12, h.barSteps - i, 'arp']);
+    });
+
+    if (bar % 4 === 3) pos = n; // phrase ends: come home
+    if (rng() < 0.4) continue; // the melody sits out two bars in five
+
+    let step = base + (rng() < 0.5 ? 4 : 6);
+    while (step < base + h.barSteps - 3) {
+      const move = rng();
+      pos += move < 0.4 ? 1 : move < 0.8 ? -1 : move < 0.9 ? 2 : -2;
+      pos = Math.min(Math.max(pos, n - 2), 2 * n + 1);
+      // Now and then a grace note from the tone above, the slide into a note.
+      if (rng() < 0.2) out.push([step - 1, pitchAt(pos + 1), 1, 'lead']);
+      const dur = rng() < 0.55 ? 6 : 4;
+      out.push([step, pitchAt(pos), dur, 'lead']);
+      step += dur + (rng() < 0.5 ? 2 : 0);
     }
   }
   return out;
@@ -196,7 +240,7 @@ export const PARLOUR_HARMONY: Harmony = {
 };
 
 /** How busy the kit is at rest. Intensity layers thicken it from here. */
-type Kit = 'sparse' | 'steady' | 'driving';
+type Kit = 'sparse' | 'steady' | 'driving' | 'lofi';
 
 /**
  * The authored half of a track: bass, pad and kit across `bars`, following the
@@ -223,6 +267,11 @@ function buildSkeleton(h: Harmony, bars: number, kit: Kit): PatternNote[] {
       notes.push(...hits([base, base + 10], KICK));
       notes.push(...hits([base + 8], SNARE));
       notes.push(...hits(every(4, base + h.barSteps, base), HAT));
+    } else if (kit === 'lofi') {
+      // A lazy boom-bap: kick on one and the and-of-three, offbeat hats.
+      notes.push(...hits([base, base + 10], KICK));
+      notes.push(...hits([base + 8], SNARE));
+      notes.push(...hits(every(4, base + h.barSteps, base + 2), HAT));
     } else if (kit === 'steady') {
       notes.push(...hits([base, base + 6, base + 10], KICK));
       notes.push(...hits([base + 8], SNARE));
@@ -235,7 +284,7 @@ function buildSkeleton(h: Harmony, bars: number, kit: Kit): PatternNote[] {
 
     // A fill every fourth bar. Without it, sixteen identical bars become their
     // own short loop underneath the long one — the exact problem being fixed.
-    if (bar % 4 === 3) notes.push(...hits([base + 12, base + 14], SNARE));
+    if (bar % 4 === 3 && kit !== 'lofi') notes.push(...hits([base + 12, base + 14], SNARE));
   }
   return notes;
 }
@@ -291,6 +340,36 @@ const VERDIGRIS = track('verdigris', 88, {
  */
 export const PARLOUR_ROTATION = ['parlour', 'night-shift', 'climb', 'lantern', 'daybreak', 'verdigris'];
 
+/* ── Lofi set ─────────────────────────────────────────────────────────────
+   For the guided table: slow, soft and Chinese in flavour. The scales are
+   three of the Chinese pentatonic modes, the rolled chords stand in for a
+   guzheng and the lead for a dizi flute, and everything above the bass is
+   low-passed so nothing is bright enough to pull focus from the tiles. */
+
+const GONG = [0, 2, 4, 7, 9]; // do re mi sol la
+const ZHI = [0, 2, 5, 7, 9]; // sol la do re mi, from sol
+const YU = [0, 3, 5, 7, 10]; // la do re mi sol, from la
+
+const LOFI_VOICES: MusicTrack['voices'] = {
+  lead: { type: 'sine', gain: 0.11, attack: 0.04, decay: 0.3, sustain: 0.7, release: 0.35, vibrato: 10, lowpass: 2400 },
+  arp: { type: 'triangle', gain: 0.07, attack: 0.003, decay: 1.2, sustain: 0, release: 0.4, lowpass: 2800 },
+  bass: { type: 'sine', gain: 0.22, attack: 0.02, decay: 0.3, sustain: 0.6, release: 0.3 },
+  pad: { type: 'triangle', gain: 0.035, attack: 0.8, decay: 0.5, sustain: 0.8, release: 1, lowpass: 1200 },
+  perc: { gain: 0.12 },
+};
+
+function lofiTrack(id: string, bpm: number, root: number, scale: number[], progression: number[]): MusicTrack {
+  const h: Harmony = { root, scale, progression, barSteps: 16, leadOctave: 0, arpOctave: 0, style: 'lofi' };
+  return { ...track(id, bpm, h, 16, 'lofi'), voices: LOFI_VOICES };
+}
+
+const BAMBOO_RAIN = lofiTrack('bamboo-rain', 70, D3, GONG, [0, 3, 1, 4]);
+const TEAHOUSE = lofiTrack('teahouse', 66, E3, YU, [0, 2, 3, 1]);
+const WEST_LAKE = lofiTrack('west-lake', 74, G3, ZHI, [0, 4, 2, 3]);
+
+/** The guided table's music, in rotation: about 55 seconds a pass at these tempos. */
+export const LOFI_ROTATION = ['bamboo-rain', 'teahouse', 'west-lake'];
+
 const DANGER_MOTIF: MusicTrack = {
   id: 'danger',
   bpm: 96,
@@ -313,6 +392,9 @@ export const TRACKS: Record<string, MusicTrack> = {
   lantern: LANTERN,
   daybreak: DAYBREAK,
   verdigris: VERDIGRIS,
+  'bamboo-rain': BAMBOO_RAIN,
+  teahouse: TEAHOUSE,
+  'west-lake': WEST_LAKE,
   danger: DANGER_MOTIF,
 };
 
@@ -331,6 +413,8 @@ interface ChannelConfig {
   release: number;
   /** Depth in cents; a slow LFO that fades in after the attack. */
   vibrato?: number;
+  /** Low-pass cutoff in Hz, for the softened voices of the lofi set. */
+  lowpass?: number;
 }
 
 /**
@@ -464,7 +548,7 @@ class MusicEngine {
    * does not advance, so every note lands on the same timestamp and they all
    * fire together the moment it resumes.
    */
-  private pending: { id: 'parlour' | 'danger'; intensity: 0 | 1 | 2 } | null = null;
+  private pending: { id: 'parlour' | 'danger' | 'lofi'; intensity: 0 | 1 | 2 } | null = null;
   /** Track ids to cycle through; empty when a single track was requested. */
   private rotation: string[] = [];
   private rotationIndex = 0;
@@ -521,7 +605,7 @@ class MusicEngine {
    * Parlour wings (one pattern, three moods). Not yet meaningful for the
    * sample path — no registered asset varies by intensity today.
    */
-  play(trackId: 'parlour' | 'danger', intensity: 0 | 1 | 2 = 0) {
+  play(trackId: 'parlour' | 'danger' | 'lofi', intensity: 0 | 1 | 2 = 0) {
     if (!this.enabled) return;
     const ctx = this.getContext();
     if (!ctx || !this.musicGain) return;
@@ -551,14 +635,14 @@ class MusicEngine {
       return;
     }
 
-    const sampleUrl = SAMPLE_ASSETS[trackId];
+    const sampleUrl = trackId === 'lofi' ? undefined : SAMPLE_ASSETS[trackId];
     if (sampleUrl) {
       this.playSample(trackId, sampleUrl, ctx);
       return;
     }
 
-    // `parlour` names a rotation, not a track. Anything else is itself.
-    const wanted = trackId === 'parlour' ? PARLOUR_ROTATION : [trackId];
+    // `parlour` and `lofi` name rotations, not tracks. Anything else is itself.
+    const wanted = trackId === 'parlour' ? PARLOUR_ROTATION : trackId === 'lofi' ? LOFI_ROTATION : [trackId];
 
     // Already inside the requested rotation: this is an intensity change, not
     // a request for different music. Comparing against trackId alone would
@@ -927,7 +1011,7 @@ class MusicEngine {
   private scheduleTone(note: PatternNote, when: number, stepDur: number) {
     const ctx = this.ctx!;
     const [, midi, durSteps, channel] = note;
-    const conf = CHANNEL_CONFIG[channel];
+    const conf = { ...CHANNEL_CONFIG[channel], ...this.current?.voices?.[channel] };
     const dur = durSteps * stepDur * 0.92; // slight gap between notes
 
     const osc = ctx.createOscillator();
@@ -966,7 +1050,15 @@ class MusicEngine {
     }
     gain.gain.linearRampToValueAtTime(0.0001, when + dur + conf.release);
 
-    osc.connect(gain);
+    if (conf.lowpass) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = conf.lowpass;
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
     gain.connect(this.musicGain!);
     osc.start(when);
     osc.stop(when + dur + conf.release + 0.02);
@@ -981,7 +1073,7 @@ class MusicEngine {
   private scheduleDrum(midi: number, when: number) {
     const ctx = this.ctx!;
     const bus = this.musicGain!;
-    const level = CHANNEL_CONFIG.perc.gain;
+    const level = this.current?.voices?.perc?.gain ?? CHANNEL_CONFIG.perc.gain;
 
     if (midi === KICK) {
       const osc = ctx.createOscillator();

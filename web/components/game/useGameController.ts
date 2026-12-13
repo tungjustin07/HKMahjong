@@ -12,7 +12,7 @@ import { advanceMatch, startNextHand } from '@/engine/matchManager';
 import { getBestClaimSubmission } from '@/engine/claiming';
 import { isWinningHand, canPlayerWin } from '@/engine/winDetection';
 import { calculateScore, LIMIT_FAN } from '@/engine/scoring';
-import { AvailableClaim, ScoringResult, TileClassification, DEFAULT_MIN_FAAN } from '@/engine/types';
+import { AvailableClaim, ScoringResult, TileClassification, DEFAULT_MIN_FAAN, type TutorAdvice } from '@/engine/types';
 import { calculatePayment } from '@/engine/scoring';
 import { getTutorAdvice } from '@/engine/tutor';
 import { computeHeatOverlays, type TileHeatOverlay } from '@/engine/shantenHeat';
@@ -21,12 +21,14 @@ import { projectFaan, FaanProjection } from '@/engine/faanProjection';
 import soundManager from '@/lib/soundManager';
 import { speakTile, TileVoiceLanguage } from '@/lib/tileVoice';
 import { saveGame, loadGame, clearSavedGame, type MatchSaveSlot } from '@/lib/matchStorage';
+import { recordMove } from '@/lib/decisionLog';
 import { dailySeed } from '@/lib/dailyHand';
 import { NpcRosterMode } from '@/lib/rosterRotation';
 import { RosterId } from '@/lib/cosmetics';
 import * as Sentry from '@sentry/nextjs';
 import { startAiTurn } from './aiTurnRunner';
 import { launchDailyMatch, launchParlourMatch, launchStandardMatch } from './matchLaunch';
+import { levelSeats } from '@/lib/guidedLevels';
 
 const HUMAN_ID = 'human-player';
 
@@ -80,16 +82,14 @@ const TURN_TIMER_TICK_MS = 100;
 
 export type TablePreset = 'standard' | 'training' | 'guided';
 
-function claimTimeoutForPreset(preset: TablePreset): number {
-  if (preset === 'guided') return 0;
+function claimTimeoutForPreset(preset: TablePreset, guidedTurnSeconds: number): number {
+  // The guided table is untimed unless the player picked a turn timer.
+  if (preset === 'guided') return guidedTurnSeconds * 1000;
   return preset === 'training' ? CLAIM_TIMEOUT_TRAINING : CLAIM_TIMEOUT_STANDARD;
 }
 
-export interface TutorAdvice {
-  message: string;
-  type: 'discard' | 'claim' | 'general';
-  suggestedTileId?: string;
-}
+/** The engine's advice, details and compared moves included. */
+export type { TutorAdvice };
 
 export interface TenpaiStatus {
   isTenpai: boolean;
@@ -175,8 +175,12 @@ export default function useGameController(
   gameSpeed: GameSpeed = 'normal',
   onMatchFinished?: (match: MatchState, finalHandId: string) => void,
   paused = false,
+  /** Seconds per discard and per claim on the guided table; 0 leaves it untimed. */
+  guidedTurnSeconds = 0,
+  /** Guided ladder level, 1-9, which sets each bot's strength; 0 for other tables. */
+  guidedLevel = 0,
 ): GameController {
-  const claimTimeoutMs = claimTimeoutForPreset(tablePreset);
+  const claimTimeoutMs = claimTimeoutForPreset(tablePreset, guidedTurnSeconds);
   const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>(initialDifficulty);
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [game, setGame] = useState<GameState | null>(null);
@@ -286,6 +290,7 @@ export default function useGameController(
       minFaan: initialMinFaan ?? DEFAULT_MIN_FAAN,
       npcRosterMode,
       fixedNpcRoster,
+      seats: guidedLevel ? levelSeats(guidedLevel) : undefined,
     });
     if (launched.resolvedRoster) onMatchRosterResolved?.(launched.resolvedRoster);
     setDifficulty(launched.difficulty);
@@ -293,7 +298,7 @@ export default function useGameController(
     setMatch(launched.match);
     setGame(launched.match.currentHand);
     resetHandState();
-  }, [initialMode, resetHandState, initialMinFaan, npcRosterMode, fixedNpcRoster, onMatchRosterResolved, parlourFloor, dailyMode]);
+  }, [initialMode, resetHandState, initialMinFaan, npcRosterMode, fixedNpcRoster, onMatchRosterResolved, parlourFloor, dailyMode, guidedLevel]);
 
   // Guided practice is disposable. No read, write or reset may touch a saved match.
   const disposable = tablePreset === 'guided' || (typeof dailyMode === 'object' && dailyMode.replay);
@@ -415,6 +420,7 @@ export default function useGameController(
     if (!current || current.phase !== GamePhase.PLAYING) return null;
     const next = applyAction(current, playerId, action);
     if (next) {
+      if (playerId === HUMAN_ID) recordMove(current, playerId, action);
       setGame(next);
       gameRef.current = next;
     }
@@ -831,7 +837,7 @@ export default function useGameController(
 
     // Release any stale mutex when a fresh discard phase begins (next hand, new turn).
     humanDiscardInFlightRef.current = false;
-    if (tablePreset === 'guided') return;
+    if (tablePreset === 'guided' && !guidedTurnSeconds) return;
 
     const timer = setTimeout(() => {
       // Bug #7: mutex against manual discardSelected() — whichever fires first wins.
@@ -862,9 +868,9 @@ export default function useGameController(
         soundManager.play('tilePlace');
         setSelectedTileId(undefined);
       }
-    }, (game.turnTimeLimit ?? 20) * 1000);
+    }, (tablePreset === 'guided' ? guidedTurnSeconds : game.turnTimeLimit ?? 20) * 1000);
     return () => clearTimeout(timer);
-  }, [paused, tablePreset, game?.turnPhase, game?.currentPlayerIndex, game?.phase, humanIndex, doAction]);
+  }, [paused, tablePreset, guidedTurnSeconds, game?.turnPhase, game?.currentPlayerIndex, game?.phase, humanIndex, doAction]);
 
   // === Turn timer reset — (re)arm the discard countdown when a fresh human
   // discard phase begins; clear it once the phase moves on. ===
@@ -877,15 +883,15 @@ export default function useGameController(
       setTurnTimeout(0);
       return;
     }
-    if (tablePreset === 'guided' || game.turnPhase !== 'discard' || game.currentPlayerIndex !== humanIndex) {
+    if ((tablePreset === 'guided' && !guidedTurnSeconds) || game.turnPhase !== 'discard' || game.currentPlayerIndex !== humanIndex) {
       updateTurnTimer(0);
       setTurnTimeout(0);
       return;
     }
-    const total = (game.turnTimeLimit ?? 20) * 1000;
+    const total = (tablePreset === 'guided' ? guidedTurnSeconds : game.turnTimeLimit ?? 20) * 1000;
     setTurnTimeout(total);
     updateTurnTimer(total);
-  }, [paused, tablePreset, game?.turnPhase, game?.currentPlayerIndex, game?.phase, humanIndex]);
+  }, [paused, tablePreset, guidedTurnSeconds, game?.turnPhase, game?.currentPlayerIndex, game?.phase, humanIndex]);
 
   // === Turn countdown tick — ticks turnTimer down every 100ms and plays a
   // warning sound once it crosses the 5s mark. Mirrors the claim countdown. ===

@@ -445,7 +445,7 @@ export default function GameBoard({
                   tabIndex={0}
                   role="group"
                   aria-label="Discard tip"
-                  className="w-full max-w-[min(100%,20rem)] max-h-22 overflow-y-auto md:max-w-xl"
+                  className="w-full max-w-[min(100%,20rem)] max-h-48 overflow-y-auto md:max-w-xl"
                   style={{ flex: '0 0 auto' }}
                   data-proto-tutor /* PROTOTYPE */
                 >

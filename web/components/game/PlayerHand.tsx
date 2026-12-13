@@ -11,13 +11,15 @@ interface PlayerHandProps {
   suggestedTileId?: string;
   onTileSelect: (tile: Tile) => void;
   lastDrawnTileId?: string;
+  /** Set apart the tile just drawn; off where the rack is kept sorted. */
+  separateDrawn?: boolean;
   disabled?: boolean;
   tileClassifications?: Map<string, 'green' | 'orange' | 'red'>;
   heatOverlays?: Map<string, TileHeatOverlay>;
 }
 
 function PlayerHand({
-  tiles, selectedTileId, suggestedTileId, onTileSelect, lastDrawnTileId,
+  tiles, selectedTileId, suggestedTileId, onTileSelect, lastDrawnTileId, separateDrawn = true,
   disabled = false, tileClassifications, heatOverlays,
 }: PlayerHandProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ function PlayerHand({
         return (
           <div
             key={tile.id}
-            className={`shrink-0 ${isLastDrawn ? 'ml-1 sm:ml-3' : ''}`}
+            className={`shrink-0 ${isLastDrawn && separateDrawn ? 'ml-1 sm:ml-3' : ''}`}
             data-testid="human-hand-tile"
             data-flight-tile={tile.id}
           >

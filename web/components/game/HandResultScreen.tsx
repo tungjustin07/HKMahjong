@@ -1,12 +1,15 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { Star, Crown } from 'lucide-react';
 import { GameState } from '@/models/GameState';
 import { MatchState } from '@/models/MatchState';
 import { ScoringResult } from '@/engine/types';
 import { analyzeHandPerformance, buildHandReviewSummary, ReviewInsight } from '@/engine/reviewAnalyzer';
+import { reviewPlay } from '@/engine/playReview';
+import { movesFor } from '@/lib/decisionLog';
+import PlayByPlay from './PlayByPlay';
 import RetroTile from './RetroTile';
 import ExposedMelds from './ExposedMelds';
 import HandReplayScrubber from './HandReplayScrubber';
@@ -33,6 +36,13 @@ export default function HandResultScreen({
     : null;
   const isDraw = !winner;
   const humanWon = winner?.id === match.humanPlayerId;
+
+  const reviewIndex = gameState.players.findIndex(p => p.id === match.humanPlayerId);
+  // Scores every move once; the point counter below re-renders this screen many times.
+  const playReview = useMemo(
+    () => (reviewIndex >= 0 ? reviewPlay(movesFor(gameState.id), gameState, reviewIndex) : null),
+    [gameState, reviewIndex],
+  );
 
   const [showContent, setShowContent] = useState(false);
   const [displayedPoints, setDisplayedPoints] = useState(0);
@@ -287,6 +297,7 @@ export default function HandResultScreen({
           const summary = buildHandReviewSummary(gameState, humanIndex, scoringResult);
           return (
             <>
+              {playReview && <PlayByPlay review={playReview} />}
               {insights.length > 0 && (
                 <div className="mb-4" data-testid="hand-review">
                   <GameResultsSectionLabel>Hand review</GameResultsSectionLabel>

@@ -8,6 +8,7 @@ import useGameController, { type TablePreset } from '@/components/game/useGameCo
 import GameBoard from '@/components/game/GameBoard';
 import GameErrorBoundary from '@/components/game/GameErrorBoundary';
 import HandResultScreen from '@/components/game/HandResultScreen';
+import GuidedHandReview from '@/components/game/GuidedHandReview';
 import MatchOverScreen from '@/components/game/MatchOverScreen';
 import VoiceSubtitle from '@/components/game/VoiceSubtitle';
 import PlayOnboardingDialog from '@/components/play/PlayOnboardingDialog';
@@ -19,6 +20,8 @@ import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setActiveMatchRoster } from '@/store/actions/settingsActions';
 import { hasSeenPlayOnboarding } from '@/lib/playOnboarding';
 import BootOverlay, { shouldPlayBoot } from '@/components/game/BootOverlay';
+import { clampLevel, levelNote, levelTopBot, nextLevel } from '@/lib/guidedLevels';
+import { readGuidedPrefs, saveGuidedPrefs } from '@/lib/guidedPrefs';
 import GuidedBoard from '@/components/game/GuidedBoard';
 import { track } from '@vercel/analytics';
 import FloorDialog from '@/components/parlour/FloorDialog';
@@ -93,7 +96,13 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
   const guided = !dailyMode && !floorDef && searchParams.get('table') === 'guided';
   const tablePreset: TablePreset = guided ? 'guided' : searchParams.get('table') === 'training' ? 'training' : 'standard';
   const isTrainingTable = tablePreset === 'training';
-  const effectiveDifficulty = guided || isTrainingTable ? 'easy' : difficulty;
+  // A guided hand starts at the URL's level, else the saved one; wins and
+  // losses then move it between hands. Training is always easy.
+  const [guidedLevel, setGuidedLevel] = useState(() => !guided ? 0
+    : searchParams.get('level') ? clampLevel(searchParams.get('level')) : readGuidedPrefs().level);
+  const effectiveDifficulty = guided ? levelTopBot(guidedLevel) : isTrainingTable ? 'easy' : difficulty;
+  const rawTimer = searchParams.get('timer');
+  const guidedTurnSeconds = guided && (rawTimer === '10' || rawTimer === '20' || rawTimer === '30') ? Number(rawTimer) : 0;
   const effectiveMinFaan = guided || isTrainingTable ? 0 : minFaan;
   const showTutor = useAppSelector((s) => s.settings.showTutor);
   const displayMode = useAppSelector((s) => s.settings.displayMode);
@@ -144,7 +153,22 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
     gameSpeed,
     dailyMode || guided ? undefined : recordCompletedMatch,
     paused,
+    guidedTurnSeconds,
+    guidedLevel,
   );
+
+  // Each finished guided hand moves the level once: up on a win, down on a loss.
+  const [levelResult, setLevelResult] = useState<{ handId: string; note: string } | null>(null);
+  const finishedHand = guided && controller.isGameOver ? controller.game : null;
+  if (finishedHand && controller.match && levelResult?.handId !== finishedHand.id) {
+    const outcome = !finishedHand.winnerId ? 'draw'
+      : finishedHand.winnerId === controller.match.humanPlayerId ? 'win' : 'loss';
+    setLevelResult({ handId: finishedHand.id, note: levelNote(guidedLevel, outcome) });
+    setGuidedLevel(nextLevel(guidedLevel, outcome));
+  }
+  useEffect(() => {
+    if (guided) saveGuidedPrefs({ ...readGuidedPrefs(), level: guidedLevel });
+  }, [guided, guidedLevel]);
 
   const activity = dailyMode ? 'daily' : floorDef ? 'parlour' : tablePreset;
   const firstDiscard = useRef<string | null>(null);
@@ -228,7 +252,8 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
     if (!musicEnabled) return;
     if (gamePhase !== GamePhase.PLAYING) return;
     const intensity = floorDef ? (floorDef.floor <= 3 ? 0 : floorDef.floor <= 6 ? 1 : 2) : 0;
-    musicEngine.play(wallLow ? 'danger' : 'parlour', intensity);
+    // The guided table keeps the lofi set throughout: no danger motif.
+    musicEngine.play(guided ? 'lofi' : wallLow ? 'danger' : 'parlour', intensity);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [musicEnabled, musicVolume, wallLow, gamePhase]);
 
@@ -241,8 +266,9 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
     Math.min(1, Math.max(0, (WALL_CALM - wallLeft) / (WALL_CALM - WALL_TENSE))) * 10,
   ) / 10;
   useEffect(() => {
-    if (gamePhase === GamePhase.PLAYING) musicEngine.setDrive(drive);
-  }, [drive, gamePhase]);
+    // No endgame push on the guided table: its music stays calm to the last tile.
+    if (gamePhase === GamePhase.PLAYING) musicEngine.setDrive(guided ? 0 : drive);
+  }, [drive, gamePhase, guided]);
   useEffect(() => {
     // Browsers gate the AudioContext until the page has been interacted with.
     // This listener only lifts that block; the effect above decides what
@@ -309,7 +335,13 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
         </div>
       )}
       {guided ? (
-        <GuidedBoard game={controller.game} controller={controller} onDiscard={discard} />
+        <GuidedBoard
+          game={controller.game}
+          controller={controller}
+          onDiscard={discard}
+          level={guidedLevel}
+          turnSeconds={guidedTurnSeconds}
+        />
       ) : (
         <div inert={paused}>
           <PrototypeVariantProvider>
@@ -401,12 +433,20 @@ function GameSession({ searchParams, floorDef }: GameEntryProps & { floorDef: Re
       )}
 
       {/* Between hands — show hand result */}
-      {controller.match && controller.isGameOver && ((guided && controller.isMatchOver) || controller.match.phase === 'betweenHands') && (
+      {controller.match && controller.isGameOver && guided && (controller.isMatchOver || controller.match.phase === 'betweenHands') && (
+        <GuidedHandReview
+          gameState={controller.game}
+          humanPlayerId={controller.match.humanPlayerId}
+          levelNote={levelResult?.handId === controller.game.id ? levelResult.note : undefined}
+          onContinue={() => controller.startNewGame(effectiveDifficulty, 'single')}
+        />
+      )}
+      {controller.match && controller.isGameOver && !guided && controller.match.phase === 'betweenHands' && (
         <HandResultScreen
           gameState={controller.game}
           match={controller.match}
           scoringResult={controller.scoringResult}
-          onContinue={guided ? () => controller.startNewGame('easy', 'single') : controller.continueToNextHand}
+          onContinue={controller.continueToNextHand}
         />
       )}
 

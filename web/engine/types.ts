@@ -20,6 +20,22 @@ export interface TileClassification {
   color: TileColor;
 }
 
+/** One move the tutor compared, measured by tile efficiency. */
+export interface TutorOption {
+  /** "Discard 9 Bamboo", "Pung Red Dragon", "Pass" */
+  label: string;
+  /** Tiles away from ready after the move: 0 is ready, -1 a win. */
+  shanten: number;
+  /** Unseen tiles that would move the hand closer. */
+  tiles: number;
+  /** Chance, 0-100, that the next draw is one of them. */
+  nextDraw: number;
+  best?: boolean;
+  note?: string;
+  /** The helpful tiles by name: "3 Bamboo, 6 Bamboo, 3 Dot +2 more". */
+  helps?: string;
+}
+
 export interface TutorAdvice {
   message: string;
   type: 'discard' | 'claim' | 'general';
@@ -27,6 +43,12 @@ export interface TutorAdvice {
   tileClassifications?: TileClassification[];
   isTenpai?: boolean;
   tenpaiWaits?: string[];
+  /** The principle behind the move, in one line: shown highlighted. */
+  lesson?: string;
+  /** The reasoning and odds behind `message`, one line each. `**text**` marks a span to bold. */
+  details?: string[];
+  /** The moves compared, best first. */
+  options?: TutorOption[];
 }
 
 export interface AvailableClaim {

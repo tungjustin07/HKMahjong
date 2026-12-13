@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { getTutorAdvice } from '../tutor';
+import { tileLabel } from '../efficiency';
 import { GamePhase, GameState, MeldInfo, Player } from '@/models/GameState';
 import { DragonTile, Tile, WindTile } from '@/models/Tile';
 import { AvailableClaim } from '../types';
@@ -170,7 +171,7 @@ describe('getTutorAdvice — discard phase', () => {
     const suggested = hand.find(t => t.id === advice!.suggestedTileId);
 
     expect(advice!.message.startsWith('Discard ')).toBe(true);
-    expect(advice!.message).toContain(suggested!.nameEnglish);
+    expect(advice!.message).toContain(tileLabel(suggested!));
   });
 });
 
@@ -354,13 +355,14 @@ describe('getTutorAdvice — claim phase', () => {
     expect(advice!.message.toLowerCase()).toContain('kong');
   });
 
-  it('routes to the pung message when pung is the best claim', () => {
+  it('compares the pung alongside the chow when both are open', () => {
     const state = claimState(char(7));
     const claims = [claim('chow', 1), claim('pung', 2)];
 
     const advice = getTutorAdvice(state, 0, claims);
 
-    expect(advice!.message.toLowerCase()).toContain('pung');
+    expect(advice!.options!.map(o => o.label.toLowerCase()).join(' ')).toContain('pung');
+    expect(advice!.lesson).toBeTruthy();
   });
 
   it('routes to the chow message when only chow is available', () => {
@@ -450,5 +452,45 @@ describe('getTutorAdvice — the colour matches the advice', () => {
     // be worth keeping, or the scale says nothing.
     expect(colours).toContain('red');
     expect(colours.filter(c => c === 'red').length).toBeLessThan(colours.length);
+  });
+});
+
+describe('getTutorAdvice — odds for close choices', () => {
+  // Two exposed pungs, then 4-5 Dot, 4-5 Bamboo, a 3 Character pair with a
+  // 5 Character beside it, and a lone 8 Bamboo.
+  const hand = [dot(4), dot(5), bam(4), bam(5), char(3), char(3, 2), char(5), bam(8)];
+  const melds: MeldInfo[] = [
+    { type: 'pung', tiles: [windTile(WindTile.SOUTH), windTile(WindTile.SOUTH, 2), windTile(WindTile.SOUTH, 3)], isConcealed: false },
+    { type: 'pung', tiles: [char(1), char(1, 2), char(1, 3)], isConcealed: false },
+  ];
+  const discards = [dot(9), char(9), char(6), windTile(WindTile.EAST), dot(2), dragonTile(DragonTile.RED), bam(2), bam(2, 2), windTile(WindTile.WEST), bam(8, 2)];
+  const state = makeGameState({
+    players: [makePlayer({ hand, melds })],
+    discardPile: discards,
+    wall: Array.from({ length: 43 }, (_, i) => dot(1, i + 10)),
+  });
+  const advice = getTutorAdvice(state, 0)!;
+  const text = advice.details!.join('\n');
+
+  it('throws the lone tile, with the lesson behind it', () => {
+    expect(advice.message).toBe('Discard 8 Bamboo: it has no pair or run partner.');
+    expect(advice.lesson).toMatch(/lone tiles first/);
+  });
+
+  it('counts only tiles that take a step: not the 4 Character that would cost the pair, not a third 3 Character', () => {
+    expect(advice.details![0]).toContain('**16 tiles help**: 3 Dot, 6 Dot, 3 Bamboo, 6 Bamboo (4 left of each)');
+    expect(text).not.toMatch(/4 Character|3 Character \(/);
+  });
+
+  it('divides by the tiles you cannot see, not by the wall', () => {
+    // 136 - 8 in hand - 10 discarded - 6 in sets = 112 unseen; the wall holds 43.
+    expect(text).toContain("16 helpful ÷ 112 tiles you can't see = 14%");
+    expect(text).toContain('136 − 8 in your hand − 10 discarded − 6 in open sets = 112');
+    expect(advice.details![0]).toContain('**14% (about 1 in 7)** next draw');
+  });
+
+  it('names the tie and how to break it', () => {
+    expect(text).toContain('5 Character ties (same 16 tiles). On a tie, throw the lone tile');
+    expect(advice.options![1]).toMatchObject({ label: 'Discard 5 Character', tiles: 16, helps: '3 Dot, 6 Dot, 3 Bamboo, 6 Bamboo' });
   });
 });

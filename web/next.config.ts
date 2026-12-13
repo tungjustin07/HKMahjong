@@ -15,6 +15,10 @@ const contentSecurityPolicy = buildContentSecurityPolicy({
 const legacyHost = { type: "host" as const, value: "mahjong-copilot\\.vercel\\.app" };
 
 const nextConfig: NextConfig = {
+  // A self-contained server for hosting off Vercel (e.g. a home NAS):
+  // `node .next/standalone/server.js` after copying public/ and .next/static in.
+  output: "standalone",
+
   // Playwright uses 127.0.0.1 while dev may show localhost; avoids HMR /_next cross-origin noise.
   allowedDevOrigins: ["127.0.0.1", "localhost"],
 

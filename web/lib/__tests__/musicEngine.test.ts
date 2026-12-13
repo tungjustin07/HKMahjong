@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import musicEngine, {
   SAMPLE_ASSETS, pulseCoefficients, ornament, PARLOUR_HARMONY, intensityLayers,
-  TRACKS, PARLOUR_ROTATION, type PatternNote,
+  TRACKS, PARLOUR_ROTATION, LOFI_ROTATION, lofiOrnament, type PatternNote,
 } from '../musicEngine';
 import { clampVolume } from '@/store/actions/settingsActions';
 import { AppConstants } from '@/constants/appConstants';
@@ -709,5 +709,56 @@ describe('a refused resume', () => {
     musicEngine.resume();
     await new Promise((r) => realSetTimeout(r, 20));
     expect(intervalCount).toBe(1);
+  });
+});
+
+describe('lofi set', () => {
+  const lofi = LOFI_ROTATION.map((id) => TRACKS[id]);
+  const tick = () => new Promise((r) => realSetTimeout(r, 60));
+
+  it('registers every track, slow and with its own soft voices', () => {
+    for (const [i, t] of lofi.entries()) {
+      expect(t, `no track registered for "${LOFI_ROTATION[i]}"`).toBeDefined();
+      expect(t.bpm).toBeLessThanOrEqual(76);
+      expect(t.harmony?.style).toBe('lofi');
+      expect(t.voices?.lead?.type).toBe('sine');
+    }
+  });
+
+  it('keeps the melody and the rolled chords inside the pentatonic key', () => {
+    for (const t of lofi) {
+      const h = t.harmony!;
+      const allowed = new Set(h.scale.map((d) => (((h.root + d) % 12) + 12) % 12));
+      for (let seed = 0; seed < 8; seed++) {
+        for (const [, midi, , ch] of ornament(h, t.steps, createRng(`${t.id}:${seed}`))) {
+          if (ch !== 'lead' && ch !== 'arp') continue;
+          expect(allowed.has(((midi % 12) + 12) % 12), `${t.id}: midi ${midi} out of key`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('rolls a four-note chord at the top of every bar and leaves room in the melody', () => {
+    const h = TRACKS[LOFI_ROTATION[0]].harmony!;
+    const notes = lofiOrnament(h, 256, createRng('roll'));
+    for (let bar = 0; bar < 16; bar++) {
+      const roll = notes.filter(([step, , , ch]) => ch === 'arp' && step >= bar * 16 && step < bar * 16 + 4);
+      expect(roll.map(([step]) => step)).toEqual([0, 1, 2, 3].map((i) => bar * 16 + i));
+    }
+    const lead = notes.filter(([, , , ch]) => ch === 'lead');
+    const bars = new Set(lead.map(([step]) => Math.floor(step / 16)));
+    expect(bars.size).toBeLessThan(16);
+    expect(Math.min(...lead.map(([, , dur]) => dur))).toBeGreaterThanOrEqual(1);
+    expect(lead.every(([step, , dur]) => step + dur <= 256)).toBe(true);
+  });
+
+  it('plays the lofi rotation with its softened voices', async () => {
+    delete SAMPLE_ASSETS.parlour;
+    musicEngine.play('lofi');
+    await tick();
+    expect(LOFI_ROTATION.some((id) => musicEngine.isPlaying(id))).toBe(true);
+    expect(createdOscs.some((o) => o.type === 'triangle' || o.type === 'sine')).toBe(true);
+    expect(filters.length).toBeGreaterThan(0);
+    musicEngine.stop();
   });
 });

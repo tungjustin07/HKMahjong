@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { initializeMatch } from '@/engine/matchManager';
 import { saveGame } from '@/lib/matchStorage';
@@ -30,100 +30,7 @@ beforeEach(() => {
 
 afterEach(() => localStorage.clear());
 
-describe('saved match protection', () => {
-  it.each(['Start game', 'Training table'])('preserves the save until %s is confirmed', async name => {
-    const saved = seedSave();
-    const user = userEvent.setup();
-    render(<PlayClient />);
-
-    await user.click(screen.getByRole('button', { name, exact: true }));
-
-    expect(localStorage.getItem(SAVE_KEY)).toBe(saved);
-    expect(push).not.toHaveBeenCalled();
-    const dialog = screen.getByRole('dialog', { name: /replace.*saved match/i });
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(localStorage.getItem(SAVE_KEY)).toBe(saved);
-    expect(push).not.toHaveBeenCalled();
-  });
-
-  it('replaces the save with the selected game settings only after confirmation', async () => {
-    seedSave();
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    await user.click(screen.getByText('Customize game', { exact: true }));
-    await user.click(screen.getByRole('button', { name: /FULL GAME/ }));
-    await user.click(screen.getByRole('button', { name: /MEDIUM — Smart AI/ }));
-    await user.click(screen.getByRole('button', { name: /STANDARD \(3 FAAN\)/ }));
-    await user.click(screen.getByRole('button', { name: 'Start game', exact: true }));
-    await user.click(screen.getByRole('button', { name: 'Replace saved match' }));
-
-    expect(localStorage.getItem(SAVE_KEY)).toBeNull();
-    expect(push).toHaveBeenCalledExactlyOnceWith('/play/game?difficulty=medium&mode=full&minFaan=3');
-  });
-
-  it('launches Training table after cancelling a different pending game', async () => {
-    seedSave();
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    await user.click(screen.getByRole('button', { name: 'Start game', exact: true }));
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Training table', exact: true }));
-    await user.click(screen.getByRole('button', { name: 'Replace saved match' }));
-
-    expect(localStorage.getItem(SAVE_KEY)).toBeNull();
-    expect(push).toHaveBeenCalledExactlyOnceWith('/play/game?table=training&mode=quick&difficulty=easy&minFaan=0');
-  });
-
-  it('dismisses with Escape and keeps the saved match', async () => {
-    const saved = seedSave();
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    const start = screen.getByRole('button', { name: 'Start game', exact: true });
-    await user.click(start);
-    await user.keyboard('{Escape}');
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(localStorage.getItem(SAVE_KEY)).toBe(saved);
-    expect(push).not.toHaveBeenCalled();
-    await waitFor(() => expect(start).toHaveFocus());
-  });
-
-  it('protects a match saved after the page opened', async () => {
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    const saved = seedSave();
-    await user.click(screen.getByRole('button', { name: 'Start game', exact: true }));
-
-    expect(localStorage.getItem(SAVE_KEY)).toBe(saved);
-    expect(push).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: /replace.*saved match/i })).toBeInTheDocument();
-  });
-
-  it.each([
-    ['Start game', '/play/game?difficulty=easy&mode=quick&minFaan=1'],
-    ['Training table', '/play/game?table=training&mode=quick&difficulty=easy&minFaan=0'],
-  ])('launches %s directly without an active save', async (name, url) => {
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    await user.click(screen.getByRole('button', { name, exact: true }));
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(push).toHaveBeenCalledExactlyOnceWith(url);
-  });
-
-  it('does not ask to replace a completed match', async () => {
-    seedSave(true);
-    const user = userEvent.setup();
-    render(<PlayClient />);
-    await user.click(screen.getByRole('button', { name: 'Start game', exact: true }));
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(push).toHaveBeenCalledExactlyOnceWith('/play/game?difficulty=easy&mode=quick&minFaan=1');
-  });
-
+describe('saved match', () => {
   it('resumes directly without changing the save', async () => {
     const saved = seedSave();
     const user = userEvent.setup();
@@ -133,5 +40,58 @@ describe('saved match protection', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(localStorage.getItem(SAVE_KEY)).toBe(saved);
     expect(push).toHaveBeenCalledExactlyOnceWith('/play/game');
+  });
+});
+
+describe('menu', () => {
+  it('offers only the guided hand', () => {
+    render(<PlayClient />);
+    expect(screen.getByRole('link', { name: 'Play a guided hand' })).toBeInTheDocument();
+    for (const gone of ['Start game', 'Training table', 'The Jade Parlour']) {
+      expect(screen.queryByRole('button', { name: gone })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('link', { name: 'Play with friends' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Customize game')).not.toBeInTheDocument();
+  });
+});
+
+describe('guided hand settings', () => {
+  it('starts untimed at level 1, and carries the chosen level and timer into the link', async () => {
+    const user = userEvent.setup();
+    render(<PlayClient />);
+    const link = screen.getByRole('link', { name: 'Play a guided hand' });
+    expect(link).toHaveAttribute('href', '/play/game?table=guided&level=1');
+    expect(screen.getByText(/Level 1: 3 Easy bots\./)).toBeInTheDocument();
+
+    const level = screen.getByRole('group', { name: 'Guided hand level' });
+    const timer = screen.getByRole('group', { name: 'Guided hand timer' });
+    await user.click(within(level).getByRole('button', { name: '6' }));
+    await user.click(within(timer).getByRole('button', { name: '30s' }));
+
+    expect(within(level).getByRole('button', { name: '6' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/Level 6: 1 Medium, 2 Hard\./)).toBeInTheDocument();
+    expect(link).toHaveAttribute('href', '/play/game?table=guided&level=6&timer=30');
+  });
+
+  it('remembers the level and timer for the next visit', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<PlayClient />);
+    await user.click(within(screen.getByRole('group', { name: 'Guided hand level' })).getByRole('button', { name: '4' }));
+    await user.click(within(screen.getByRole('group', { name: 'Guided hand timer' })).getByRole('button', { name: '20s' }));
+    unmount();
+
+    render(<PlayClient />);
+    expect(within(screen.getByRole('group', { name: 'Guided hand level' })).getByRole('button', { name: '4' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'Guided hand timer' })).getByRole('button', { name: '20s' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('link', { name: 'Play a guided hand' }))
+      .toHaveAttribute('href', '/play/game?table=guided&level=4&timer=20');
+  });
+
+  it('falls back to level 1 and untimed when the saved picks are junk', () => {
+    localStorage.setItem('mahjong_guided_prefs_v1', '{"level":"x","timer":7}');
+    render(<PlayClient />);
+    expect(screen.getByRole('link', { name: 'Play a guided hand' })).toHaveAttribute('href', '/play/game?table=guided&level=1');
   });
 });

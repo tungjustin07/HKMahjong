@@ -10,6 +10,7 @@ import { RosterId, getRoster } from '@/lib/cosmetics';
 import { getFloor, floorSupportCast } from '@/lib/parlour';
 import { dailySeed } from '@/lib/dailyHand';
 import { NPCS } from '@/content/npcs';
+import { sharpenPersonality } from '@/lib/guidedLevels';
 
 const HUMAN_ID = 'human-player';
 
@@ -67,6 +68,8 @@ export function launchStandardMatch(opts: {
   minFaan: number;
   npcRosterMode: NpcRosterMode;
   fixedNpcRoster: RosterId;
+  /** Per-seat bots for seats 1-3 (the guided ladder); otherwise all play `difficulty`. */
+  seats?: { difficulty: 'easy' | 'medium' | 'hard'; sharpen: number }[];
 }): LaunchMatchResult {
   const matchRoster = resolveMatchRoster(opts.npcRosterMode, opts.fixedNpcRoster);
   const seats = getRoster(matchRoster).seats;
@@ -76,11 +79,11 @@ export function launchStandardMatch(opts: {
     playerNames: ['You', NPCS[seats.right].name, NPCS[seats.top].name, NPCS[seats.left].name],
     humanPlayerId: HUMAN_ID,
     minFaan: opts.minFaan,
-    aiSeats: [
-      { index: 1, difficulty: opts.difficulty, personality: NPCS[seats.right].personality },
-      { index: 2, difficulty: opts.difficulty, personality: NPCS[seats.top].personality },
-      { index: 3, difficulty: opts.difficulty, personality: NPCS[seats.left].personality },
-    ],
+    aiSeats: [seats.right, seats.top, seats.left].map((npc, i) => ({
+      index: i + 1,
+      difficulty: opts.seats?.[i]?.difficulty ?? opts.difficulty,
+      personality: sharpenPersonality(NPCS[npc].personality, opts.seats?.[i]?.sharpen ?? 1),
+    })),
   });
   return {
     match,
