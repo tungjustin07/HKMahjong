@@ -7,8 +7,7 @@ function savedSeed(page: Page, key: string) {
 }
 
 test('Daily Hand and Jade Parlour leave the original solo match resumable', async ({ page }) => {
-  await page.goto('/play');
-  await page.getByTestId('start-game-button').click();
+  await page.goto('/play/game?difficulty=easy');
   await expect.poll(() => savedSeed(page, SOLO_KEY)).not.toBeNull();
   const original = await savedSeed(page, SOLO_KEY);
 

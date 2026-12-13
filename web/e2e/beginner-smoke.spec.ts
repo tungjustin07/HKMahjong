@@ -53,11 +53,10 @@ test.describe('Beginner smoke — offline solo path', () => {
     // 2. Navigate to Play (URL-driven; nav widget varies between desktop
     //    sidebar and mobile bottom nav and isn't what this smoke is verifying).
     await page.goto('/play');
-    await expect(page.getByTestId('training-table-button')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Play a guided hand' })).toBeVisible();
 
-    // 3. Start an Easy solo game
-    await page.getByTestId('start-game-button').click();
-    await expect(page).toHaveURL(/\/play\/game\?difficulty=easy/);
+    // 3. Start an Easy solo game (the play menu only opens guided hands now)
+    await page.goto('/play/game?difficulty=easy');
 
     // 4. Game board renders the player's hand
     await expect(page.getByTestId('game-board-root')).toBeVisible({ timeout: 60_000 });

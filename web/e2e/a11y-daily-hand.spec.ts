@@ -370,6 +370,7 @@ test.describe('Daily Hand — tab order baseline', () => {
       'Leave game and return to play menu',
       'Discard pool',
       'Discard tip',
+      'Why this move',
       'Ask Uncle Gam why',
       expect.stringMatching(/^Expand faan\s*\d+\s*→\s*\d+\s*(?:tenpai|\d+-away)/i),
       expect.stringMatching(/^Expand discard reading\s*Nothing yet/i),

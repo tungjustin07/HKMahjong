@@ -14,19 +14,14 @@ test.describe('Mobile viewport tests', () => {
     await page.setViewportSize(MOBILE_VIEWPORT);
   });
 
-  test('play page: first game and training are in view before customizing', async ({ page }) => {
+  test('play page: guided hand, level and timer are in view without scrolling', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto('/play');
 
     await expect(page.getByRole('heading', { name: 'HONG KONG MAHJONG' })).toBeVisible();
-    await expect(page.getByTestId('start-game-button')).toBeInViewport({ ratio: 1 });
-    await expect(page.getByTestId('training-table-button')).toBeInViewport({ ratio: 1 });
-    await expect(page.getByRole('button', { name: /EASY/i })).toBeHidden();
-
-    await page.getByText('Customize game', { exact: true }).click();
-    await expect(page.getByRole('button', { name: /EASY/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /MEDIUM/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /HARD/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Play a guided hand' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('group', { name: 'Guided hand level' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('group', { name: 'Guided hand timer' })).toBeInViewport({ ratio: 1 });
   });
 
   test('game board renders at mobile size', async ({ page }) => {

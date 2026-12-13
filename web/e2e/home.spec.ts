@@ -47,8 +47,7 @@ test.describe('Home', () => {
 });
 
 test('a real saved match can be resumed directly from Home', async ({ page }) => {
-  await page.goto('/play');
-  await page.getByTestId('start-game-button').click();
+  await page.goto('/play/game?difficulty=easy');
   await expect(page.getByTestId('game-board-root')).toBeVisible();
   await page.goto('/');
   await expect(page.getByTestId('home-primary-cta')).toHaveText('Resume your match');
