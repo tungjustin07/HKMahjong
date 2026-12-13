@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { GameState } from '@/models/GameState';
 import { reviewPlay } from '@/engine/playReview';
+import { summarizeWin } from '@/engine/winSummary';
 import { movesFor } from '@/lib/decisionLog';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { GameResultsOverlay, GameResultsSheet } from './GameResultsChrome';
 import PlayByPlay from './PlayByPlay';
+import WinningHand from './WinningHand';
 
 interface GuidedHandReviewProps {
   gameState: GameState;
@@ -27,6 +29,7 @@ export default function GuidedHandReview({ gameState, humanPlayerId, onContinue,
     () => (index >= 0 ? reviewPlay(movesFor(gameState.id), gameState, index) : null),
     [gameState, index],
   );
+  const win = useMemo(() => summarizeWin(gameState, humanPlayerId), [gameState, humanPlayerId]);
   const winner = gameState.players.find(p => p.id === gameState.winnerId);
   const outcome = !winner ? 'Draw: the wall ran out' : winner.id === humanPlayerId ? 'You won' : `${winner.name} won`;
 
@@ -60,8 +63,9 @@ export default function GuidedHandReview({ gameState, humanPlayerId, onContinue,
         onWheel={hold}
         onKeyDown={hold}
       >
+        {win && <WinningHand summary={win} />}
         {review && review.moves.length > 0 ? (
-          <PlayByPlay review={review} outcome={outcome} expanded />
+          <PlayByPlay review={review} outcome={outcome} expanded winNote={win?.lines[1]} />
         ) : (
           <p className="mb-4 font-sans text-sm">{outcome}. No moves of yours were recorded this hand.</p>
         )}

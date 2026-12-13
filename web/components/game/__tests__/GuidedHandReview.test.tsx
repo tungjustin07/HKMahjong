@@ -97,3 +97,16 @@ it('explains only the weaker moves', () => {
   expect(screen.queryByText(/Best choice/)).not.toBeInTheDocument();
   expect(screen.queryByText(/^Better:/)).not.toBeInTheDocument();
 });
+
+it('shows the winning hand split into sets, with the winning tile', () => {
+  const win = dot(6, 2);
+  const hand: Tile[] = [dot(4), dot(5), win, bam(1), bam(2), bam(3), char(7), char(7, 2), char(7, 3),
+    bam(9), bam(9, 2), bam(9, 3), dragonTile(DragonTile.RED), dragonTile(DragonTile.RED, 2)];
+  const final = makeState('review-win', [makePlayer({ id: 'me', name: 'You', hand }), ...rivals()],
+    { phase: GamePhase.FINISHED, winnerId: 'me', winningTile: win, isSelfDrawn: false, lastDiscardedBy: 'p2' });
+  render(<GuidedHandReview gameState={final} humanPlayerId="me" onContinue={() => {}} />);
+  const section = screen.getByRole('region', { name: 'Winning hand' });
+  expect(section).toHaveTextContent('Your winning hand');
+  expect(section).toHaveTextContent('Run · winning tile');
+  expect(section).toHaveTextContent("You won on Hana's discard of 6 Dot, finishing the 4-5-6 Dot run.");
+});

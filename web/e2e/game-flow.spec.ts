@@ -10,16 +10,8 @@ test.describe('Quick Game flow', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('start a Quick Game on Easy and verify board loads', async ({ page }) => {
-    await page.goto('/play');
-    await expect(page.getByRole('heading', { name: 'HONG KONG' })).toBeVisible();
-
-    await page.getByText('Customize game', { exact: true }).click();
-    await page.getByRole('button', { name: /EASY — Random AI/i }).click();
-
-    // Quick Game mode should be selected by default
-    await page.getByTestId('start-game-button').click();
-    await expect(page).toHaveURL(/\/play\/game\?difficulty=easy/);
-
+    // The play menu now only opens guided hands; a standard game is reached by URL.
+    await page.goto('/play/game?difficulty=easy');
     await expectGameBoardReady(page);
   });
 
@@ -88,13 +80,7 @@ test.describe('Quick Game flow', () => {
 
 test.describe('Full Game mode', () => {
   test('start Full Game and verify mode param in URL', async ({ page }) => {
-    await page.goto('/play');
-
-    // Select Full Game mode
-    await page.getByText('Customize game', { exact: true }).click();
-    await page.getByText('FULL GAME').click();
-    await page.getByRole('button', { name: /EASY — Random AI/i }).click();
-    await page.getByTestId('start-game-button').click();
+    await page.goto('/play/game?difficulty=easy&mode=full');
 
     await expect(page).toHaveURL(/mode=full/);
     await expectGameBoardReady(page);

@@ -18,33 +18,28 @@ async function expectContrast(page: Page, selector: string) {
 }
 
 test.describe('Solo play', () => {
-  test('selected options stay readable at rest, with keyboard focus and on hover', async ({ page }) => {
+  test('selected level and timer stay readable at rest, with keyboard focus and on hover', async ({ page }) => {
     await page.goto('/play');
-    await page.getByText('Customize game', { exact: true }).click();
-    const selected = 'details button[aria-pressed="true"]';
-    await expect(page.locator(selected)).toHaveCount(3);
+    const selected = '[role="group"] button[aria-pressed="true"]';
+    await expect(page.locator(selected)).toHaveCount(2);
     await expectContrast(page, selected);
 
-    const quick = page.getByRole('button', { name: /QUICK GAME/ });
-    await page.keyboard.press('Tab');
-    await expect(quick).toBeFocused();
-    await quick.hover();
-    await quick.evaluate(async button => {
+    const level = page.getByRole('group', { name: 'Guided hand level' }).getByRole('button', { name: '1', exact: true });
+    await level.focus();
+    await expect(level).toBeFocused();
+    await level.hover();
+    await level.evaluate(async button => {
       await Promise.all(button.getAnimations().map(animation => animation.finished));
     });
     await expectContrast(page, selected);
   });
 
-  test('play lobby: pick difficulty and open live game', async ({ page }) => {
+  test('play menu opens a guided hand at the picked level', async ({ page }) => {
     await page.goto('/play');
-    await expect(page.getByRole('heading', { name: 'HONG KONG' })).toBeVisible();
+    await page.getByRole('group', { name: 'Guided hand level' }).getByRole('button', { name: '3', exact: true }).click();
+    await page.getByRole('link', { name: 'Play a guided hand' }).click();
 
-    await page.getByText('Customize game', { exact: true }).click();
-    await page.getByRole('button', { name: /MEDIUM — Smart AI/i }).click();
-    await page.getByRole('button', { name: /EASY — Random AI/i }).click();
-    await page.getByTestId('start-game-button').click();
-
-    await expect(page).toHaveURL(/\/play\/game\?difficulty=easy/);
+    await expect(page).toHaveURL(/\/play\/game\?table=guided&level=3/);
     await expectGameBoardReady(page);
   });
 
@@ -52,57 +47,6 @@ test.describe('Solo play', () => {
     await page.goto('/play/game?difficulty=easy');
     await expectGameBoardReady(page);
   });
-
-  for (const launch of [
-    { testId: 'start-game-button', url: '/play/game?difficulty=easy&mode=quick&minFaan=1', mobile: false },
-    { testId: 'training-table-button', url: '/play/game?table=training&mode=quick&difficulty=easy&minFaan=0', mobile: true },
-  ]) {
-    test(`${launch.testId}: keeps the saved match until replacement is confirmed`, async ({ page }, testInfo) => {
-      if (launch.mobile) await page.setViewportSize({ width: 390, height: 844 });
-      await page.goto('/play/game?difficulty=easy');
-      await expectGameBoardReady(page);
-      const saveKey = 'mahjong_match_in_progress';
-      await expect.poll(() => page.evaluate(key => localStorage.getItem(key), saveKey)).not.toBeNull();
-      await page.goto('/play');
-      const saved = await page.evaluate(key => localStorage.getItem(key), saveKey);
-      expect(saved).not.toBeNull();
-      const oldGameId = JSON.parse(saved!).game.id;
-      const button = page.getByTestId(launch.testId);
-
-      await button.click();
-      const dialog = page.getByRole('dialog', { name: /replace.*saved match/i });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-      await expectContrast(page, '[role="dialog"]');
-      const replace = dialog.getByRole('button', { name: 'Replace saved match' });
-      await replace.hover();
-      await replace.evaluate(async button => {
-        await Promise.all(button.getAnimations().map(animation => animation.finished));
-      });
-      await expectContrast(page, '[role="dialog"]');
-      await page.screenshot({ path: testInfo.outputPath('saved-match-confirmation.png') });
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-      await expect(button).toBeFocused();
-      expect(await page.evaluate(key => localStorage.getItem(key), saveKey)).toBe(saved);
-      await expect(page).toHaveURL(/\/play$/);
-
-      await button.click();
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
-      await expect(dialog).toBeHidden();
-      expect(await page.evaluate(key => localStorage.getItem(key), saveKey)).toBe(saved);
-
-      await button.click();
-      await dialog.getByRole('button', { name: 'Replace saved match' }).click();
-      await expect(page).toHaveURL(launch.url);
-      await expectGameBoardReady(page);
-      await expect.poll(() => page.evaluate(({ key, oldGameId }) => {
-        const raw = localStorage.getItem(key);
-        const id = raw ? JSON.parse(raw).game?.id : null;
-        return typeof id === 'string' && id !== oldGameId;
-      }, { key: saveKey, oldGameId })).toBe(true);
-    });
-  }
 });
 
 test.describe('Practice mode', () => {

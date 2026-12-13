@@ -12,7 +12,6 @@ const VERDICT: Record<Verdict, { label: string; cls: string }> = {
 };
 
 function away(shanten: number) {
-  if (shanten < 0) return 'won';
   if (shanten === 0) return '1 tile from winning';
   return `${shanten + 1} tiles from winning`;
 }
@@ -31,9 +30,11 @@ function List({ title, items }: { title: string; items: string[] }) {
 /**
  * Every decision of the hand, scored against the tutor's read of the table at
  * that moment. `outcome` ("You won", "Hana won") heads the summary; `expanded`
- * opens the move list.
+ * opens the move list; `winNote` says what the winning tile finished.
  */
-export default function PlayByPlay({ review, outcome, expanded = false }: { review: PlayReview; outcome?: string; expanded?: boolean }) {
+export default function PlayByPlay({ review, outcome, expanded = false, winNote }: {
+  review: PlayReview; outcome?: string; expanded?: boolean; winNote?: string;
+}) {
   if (review.moves.length === 0) return null;
   const { tally } = review;
   return (
@@ -51,7 +52,17 @@ export default function PlayByPlay({ review, outcome, expanded = false }: { revi
       <details open={expanded}>
         <summary className="cursor-pointer font-sans text-xs font-semibold md:text-sm">Every move, scored</summary>
         <ol className="mt-2 space-y-2">
-          {review.moves.map(m => (
+          {review.moves.map(m => m.tags.includes('won') ? (
+            // Efficiency means nothing for the winning move: say what the tile finished instead.
+            <li key={m.number} className="rounded-md border border-success/40 p-2 font-sans text-xs md:text-sm">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-semibold">{m.number}. {m.played}</span>
+                <span className={`rounded px-1.5 py-px text-[10px] uppercase tracking-wide ${VERDICT.best.cls}`}>Mahjong</span>
+                <span className="text-muted-foreground">{m.wallLeft} in wall</span>
+              </div>
+              <p className="mt-1 leading-snug text-muted-foreground"><Emphasis text={winNote ?? m.why} /></p>
+            </li>
+          ) : (
             <li key={m.number} className="rounded-md border border-border/30 p-2 font-sans text-xs md:text-sm">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-semibold">{m.number}. {m.played}</span>
