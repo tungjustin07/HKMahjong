@@ -8,7 +8,7 @@
 import { tilesIn } from './askCoach';
 import { awayText, tileRole } from './coachText';
 import { kindOf, positionFromState, prototypeOf, tileLabel } from './efficiency';
-import { compareThrows, copiesInSight, type PlayReview, type RecordedDecision, type ReviewedMove } from './playReview';
+import { compareThrows, copiesInSight, safeThrowAt, type PlayReview, type RecordedDecision, type ReviewedMove } from './playReview';
 import type { WinSummary } from './winSummary';
 import type { GameState } from '@/models/GameState';
 
@@ -30,6 +30,7 @@ function header(m: ReviewedMove): string {
 }
 
 const nameOf = (kind: number) => tileLabel(prototypeOf(kind));
+const copies = (n: number, name: string) => (n === 4 ? `all 4 copies of ${name}` : `${n} of the 4 copies of ${name}`);
 const betterKind = (m: ReviewedMove) => (m.better?.startsWith('Discard ') ? tilesIn(m.better)[0] : undefined);
 
 /** Why a move was judged as it was, in words: the review's story, or one told from the position. Never odds. */
@@ -83,6 +84,13 @@ export function answerMoveQuestion(number: number, question: string, ctx: Review
       ];
     }
     if (alt === undefined) return [`**Agreed: ${thrownName} was the right throw.**`, ...why(m, d)];
+    const safe = safeThrowAt(d);
+    if (safe && kindOf(safe.tile) === alt) {
+      return [
+        `**The review stands: ${nameOf(alt)} was the safer throw.**`,
+        `Someone looked close, and ${copies(copiesInSight(d, alt), nameOf(alt))} were in sight against ${copiesInSight(d, thrown)} of ${thrownName}. ${nameOf(alt)} kept you just as close to winning, so the safety came free.`,
+      ];
+    }
     const c = compareThrows(d, thrown, alt);
     if (!c) return account(m, d);
     if (!c.better) return [`**Fair point: ${thrownName} was just as good as ${nameOf(alt)}.**`, c.story];
@@ -101,11 +109,11 @@ export function answerMoveQuestion(number: number, question: string, ctx: Review
     : kindOf(c.better.tile) === asked
       ? [`**Yes: ${askedName} was the better throw.**`, c.story]
       : [`**No: ${thrownName} was the better throw here.**`, c.story];
-  if (m.dealtIn) {
+  if (m.dealtIn || safeThrowAt(d)) {
     const [sa, st] = [copiesInSight(d, asked), copiesInSight(d, thrown)];
     lines.push(sa > st
-      ? `It was also safer: ${sa} of the 4 ${askedName} were in sight against ${st} of ${thrownName}, so fewer players could have been waiting on it.`
-      : `It was no safer, though: ${sa} of the 4 ${askedName} were in sight against ${st} of ${thrownName}.`);
+      ? `It was also safer: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}, so fewer players could have been waiting on it.`
+      : `It was no safer, though: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}.`);
   }
   return lines;
 }

@@ -46,7 +46,7 @@ describe('answerReviewQuestion', () => {
     const lines = answerReviewQuestion('What if I threw 9 Bamboo at move 2?', context());
     expect(lines[0]).toBe('**9 Bamboo would have been just as good.**');
     expect(lines[1]).toMatch(/^Throwing either left you 3 tiles from winning/);
-    expect(lines[2]).toMatch(/^It was no safer, though: 1 of the 4 9 Bamboo were in sight against 1 of 1 Bamboo/);
+    expect(lines[2]).toMatch(/^It was no safer, though: 1 of the 4 copies of 9 Bamboo were in sight against 1 of 1 Bamboo/);
   });
 
   it('says which throw was better when the named tile was faster', () => {
