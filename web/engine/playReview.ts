@@ -14,7 +14,7 @@ import { canDeclareSelfDrawnWin } from './turnManager';
 import { isOpponentDangerous } from './ai/aiUtils';
 import { ClaimChoice, DiscardOption, Position, analyzeDiscards, kindOf, positionFromState, tileLabel } from './efficiency';
 import { awayText, capitalize, claimLabel, compareTiles, tileRole } from './coachText';
-import { judgeClaims, minFaanOf } from './tutor';
+import { judgeClaims, minFaanOf, safeReason, safeThrow } from './tutor';
 
 export interface RecordedDecision {
   /** The table just before the move. */
@@ -59,6 +59,8 @@ export interface PlayReview {
   highlights: string[];
   lowlights: string[];
   takeaways: string[];
+  /** The table before each move, in step with `moves`, so questions about a move can replay it. */
+  positions: RecordedDecision[];
 }
 
 export function efficiencyScore(
@@ -115,6 +117,21 @@ function reviewDiscard(d: RecordedDecision, tile: Tile, finalState: GameState): 
     why = `Best choice: ${role.short}, and it kept ${chosen.tiles} ${chosen.shanten === 0 ? 'winning' : 'helpful'} tiles (${chosen.nextDraw}% per draw).`;
   }
 
+  // Someone looked close: the safest same-speed throw is the right one, as the live hint says.
+  const safe = safeThrow(d.state, d.playerIndex, options, position);
+  const followedSafe = !!safe && kindOf(safe.tile) === kindOf(tile);
+  if (followedSafe) {
+    efficiency = 100;
+    verdict = 'best';
+    why = `Safe throw. ${safeReason(d.state, d.playerIndex, safe, best, position)}`;
+    tags.push('safe-throw');
+  } else if (safe && verdict === 'best') {
+    efficiency = Math.min(efficiency, 95);
+    verdict = 'good';
+    why = `Fast, but ${safeReason(d.state, d.playerIndex, safe, best, position).replace(/ It keeps you.*$/, '')} ${tileLabel(safe.tile)} was the safer throw at the same speed.`;
+  }
+  const target = safe ?? best;
+
   if (role.breaks && role.short.includes('pair') && verdict !== 'best') tags.push('broke-pair');
   if (verdict !== 'best' && best.tile.type === TileType.HONOR && best.faanValue === 0 && tile.type === TileType.SUIT) {
     tags.push('kept-guest-honor');
@@ -124,31 +141,52 @@ function reviewDiscard(d: RecordedDecision, tile: Tile, finalState: GameState): 
   let story = verdict === 'ok' || verdict === 'mistake' ? discardStory(tile, chosen, best, position) : undefined;
 
   let dealtIn = false;
+  let better = verdict === 'best' ? undefined : `Discard ${tileLabel(target.tile)}`;
   if (finalState.winnerId && !finalState.isSelfDrawn && finalState.winningTile?.id === tile.id) {
     dealtIn = true;
-    verdict = 'mistake';
     tags.push('dealt-in');
     const winnerIndex = finalState.players.findIndex(p => p.id === finalState.winnerId);
     const winner = finalState.players[winnerIndex];
+    const who = winner?.name ?? 'an opponent';
     const warned = winnerIndex >= 0 && isOpponentDangerous(d.state, winnerIndex);
-    const safer = safestSameSpeed(options, best, position.visible);
-    why += ` ${winner?.name ?? 'An opponent'} won on this tile.`;
+    // Safer means more copies in sight than the tile thrown; the fastest tile is no answer when it is the one that lost.
+    const seen = (o: DiscardOption) => position.visible[kindOf(o.tile)];
+    const thrownSeen = position.visible[kindOf(tile)];
+    const sameSpeed = safestSameSpeed(options, best, position.visible);
+    const safer = sameSpeed && seen(sameSpeed) > thrownSeen ? sameSpeed : undefined;
+    const slowerSafe = safer ? undefined : options
+      .filter(o => seen(o) >= 3 && seen(o) > thrownSeen)
+      .sort((a, b) => a.shanten - b.shanten || b.tiles - a.tiles)[0];
+    const alt = safer ?? slowerSafe;
+    // Following the safe pick and still dealing in is bad luck, not a mistake.
+    verdict = alt && !followedSafe ? 'mistake' : 'ok';
+    better = alt ? `Discard ${tileLabel(alt.tile)}` : undefined;
+    why += ` ${capitalize(who)} won on this tile.`;
     if (warned) why += ` They had ${winner.melds.length} exposed sets, a sign they were close.`;
-    if (safer && kindOf(safer.tile) !== kindOf(tile)) {
-      why += ` ${tileLabel(safer.tile)} (${position.visible[kindOf(safer.tile)]} of 4 copies visible) was a safer throw at the same speed.`;
-    }
-    const lead = story ?? `${label} was the most efficient throw for your own hand.`;
-    story = `${lead} Then ${winner?.name ?? 'an opponent'} won off it.`
+    if (alt) why += ` ${tileLabel(alt.tile)} (${seen(alt)} of 4 copies visible) was a safer throw${safer ? ' at the same speed' : ''}.`;
+    // Tell the story against the tile named as better, so the two never point at different tiles.
+    const saferWasFaster = safer && (safer.shanten < chosen.shanten || (safer.shanten === chosen.shanten && safer.tiles > chosen.tiles));
+    const lead = saferWasFaster
+      ? discardStory(tile, chosen, safer, position)
+      : safer
+        ? `${label} was a fast throw for your own hand.`
+        : story ?? `${label} was the most efficient throw for your own hand.`;
+    story = `${lead} Then ${who} won off it.`
       + (warned ? ` They had ${winner.melds.length} sets out on the table, a sign they were close.` : '')
-      + (safer && kindOf(safer.tile) !== kindOf(tile)
-        ? ` ${tileLabel(safer.tile)} kept you just as close to winning, and with ${position.visible[kindOf(safer.tile)]} of its 4 copies already in sight, few players could still be waiting on it.`
-        : '')
+      + (safer
+        ? ` ${tileLabel(safer.tile)} kept you just as close to winning, and with ${seen(safer) === 4 ? 'all 4 of its copies' : `${seen(safer)} of its 4 copies`} already in sight, few players could still be waiting on it.`
+        : slowerSafe
+          ? ` ${tileLabel(slowerSafe.tile)} would have cost you some speed (${awayText(slowerSafe.shanten)}), but with ${seen(slowerSafe)} of its 4 copies in sight it was close to safe.`
+          : ` Nothing in your hand was clearly safer: ${thrownSeen} of the 4 copies of ${label} were in sight, as many as any other tile you held. That one was bad luck.`)
       + ' **When someone looks close, throw tiles that are already showing.**';
+  }
+  if (!dealtIn && story && safe && !followedSafe) {
+    story += ` And with someone close, ${tileLabel(safe.tile)} was the throw: ${safeReason(d.state, d.playerIndex, safe, best, position)}`;
   }
 
   return {
     played,
-    ...(verdict === 'best' ? {} : { better: `Discard ${tileLabel(best.tile)}` }),
+    ...(better ? { better } : {}),
     efficiency, verdict, shanten: chosen.shanten, why, tags,
     ...(story ? { story } : {}),
     ...(dealtIn ? { dealtIn } : {}),
@@ -187,6 +225,56 @@ function discardStory(tile: Tile, chosen: DiscardOption, best: DiscardOption, po
   const brokePairOrSet = thrown.breaks && /pair|set/.test(thrown.short) && chosen.shanten > best.shanten;
   parts.push(`**${better.breaks || brokePairOrSet ? thrown.lesson : better.lesson}**`);
   return parts.join(' ');
+}
+
+export interface ThrowComparison {
+  /** The faster throw, or null when the two were as good as each other. */
+  better: DiscardOption | null;
+  /** What each throw did to the hand, told without odds. */
+  story: string;
+}
+
+/**
+ * Two throws from the same position, weighed in plain words: which kept the
+ * hand closer to winning and which draws each one gave up. Null when either
+ * tile wasn't in the hand.
+ */
+export function compareThrows(d: RecordedDecision, a: number, b: number): ThrowComparison | null {
+  const position = positionFromState(d.state, d.playerIndex);
+  const options = analyzeDiscards(position);
+  const [oa, ob] = [a, b].map(k => options.find(o => kindOf(o.tile) === k));
+  if (!oa || !ob) return null;
+  const tie = oa.shanten === ob.shanten && oa.tiles === ob.tiles;
+  if (tie && oa.faanValue !== ob.faanValue) {
+    // Same speed: the review keeps the tile whose pung would score.
+    const [keep, toss] = oa.faanValue > ob.faanValue ? [oa, ob] : [ob, oa];
+    return {
+      better: toss,
+      story: `Both left you ${awayText(oa.shanten)} with the same draws helping, but a pung of ${tileLabel(keep.tile)} scores ${keep.faanValue} faan and ${tileLabel(toss.tile)} scores nothing, so ${tileLabel(toss.tile)} was the one to let go. **On a tie, throw the tile that scores nothing.**`,
+    };
+  }
+  if (tie) {
+    const ra = tileRole(oa.tile, position.hand, position);
+    const rb = tileRole(ob.tile, position.hand, position);
+    return {
+      better: null,
+      story: `Throwing either left you ${awayText(oa.shanten)}, and the same number of draws would have helped. ${tileLabel(oa.tile)}: ${ra.short}. ${tileLabel(ob.tile)}: ${rb.short}.`,
+    };
+  }
+  const aFirst = oa.shanten < ob.shanten || (oa.shanten === ob.shanten && oa.tiles > ob.tiles);
+  const [better, worse] = aFirst ? [oa, ob] : [ob, oa];
+  return { better, story: discardStory(worse.tile, worse, better, position) };
+}
+
+/** The safe same-speed throw at this move, when someone looked close. */
+export function safeThrowAt(d: RecordedDecision): DiscardOption | undefined {
+  const position = positionFromState(d.state, d.playerIndex);
+  return safeThrow(d.state, d.playerIndex, analyzeDiscards(position), position);
+}
+
+/** Copies of a tile in sight at this move, the safety measure the review uses. */
+export function copiesInSight(d: RecordedDecision, kind: number): number {
+  return positionFromState(d.state, d.playerIndex).visible[kind];
 }
 
 function safestSameSpeed(options: DiscardOption[], best: DiscardOption, visible: number[]): DiscardOption | undefined {
@@ -351,11 +439,13 @@ function buildTakeaways(moves: ReviewedMove[], finalState: GameState, playerInde
 
 export function reviewPlay(decisions: RecordedDecision[], finalState: GameState, playerIndex: number): PlayReview {
   const moves: ReviewedMove[] = [];
+  const positions: RecordedDecision[] = [];
   for (const d of decisions) {
     if (d.playerIndex !== playerIndex) continue;
     const core = reviewMove(d, finalState);
     if (!core) continue;
     moves.push({ number: moves.length + 1, wallLeft: d.state.wall.length, ...core });
+    positions.push(d);
   }
 
   const tally: Record<Verdict, number> = { best: 0, good: 0, ok: 0, mistake: 0 };
@@ -381,12 +471,14 @@ export function reviewPlay(decisions: RecordedDecision[], finalState: GameState,
 
   const lowlights = [...moves]
     .filter(m => m.verdict === 'mistake' || m.verdict === 'ok')
-    .sort((a, b) => a.efficiency - b.efficiency)
+    // The throw that lost the hand leads, though its speed score can be 100.
+    .sort((a, b) => Number(!!b.dealtIn) - Number(!!a.dealtIn) || a.efficiency - b.efficiency)
     .slice(0, 3)
     .map(m => `Move ${m.number}: ${m.played}${m.better ? ` (better: ${m.better})` : ''}. ${m.story ?? m.why}`);
 
   return {
     moves,
+    positions,
     averageEfficiency,
     tally,
     highlights: highlights.slice(0, 4),

@@ -306,10 +306,15 @@ function buildDiscardAdvice(
   if (position.hand.length === 0) return null;
 
   const options = analyzeDiscards(position);
-  const best = options[0];
+  const fastest = options[0];
+  // When someone looks close, the hint throws the safest tile that keeps the hand just as fast.
+  const safe = safeThrow(gameState, playerIndex, options, position);
+  const best = safe ?? fastest;
   const tileClassifications = classifyDiscards(options, position.hand);
   const minFaan = minFaanOf(gameState);
-  const defense = defenseNote(gameState, playerIndex, options, position);
+  // The safe pick's own message already says who looks close.
+  const defense = safe ? null : defenseNote(gameState, playerIndex, best, position);
+  const safeLine = safe ? safeReason(gameState, playerIndex, safe, fastest, position) : '';
   const odds = oddsFor(gameState, playerIndex, position);
 
   // Holding 13 (between draws) there is nothing to throw; a ready hand gets its waits.
@@ -335,22 +340,22 @@ function buildDiscardAdvice(
   const drawn = gameState.lastDrawnTile;
   const suggested = drawn && kindOf(drawn) === kindOf(best.tile) && position.hand.some(t => t.id === drawn.id)
     ? drawn : best.tile;
-  const rows = discardRows(options, position);
+  const rows = discardRows(options, position, best);
 
   if (best.shanten === 0 && best.tiles > 0) {
     const after = position.hand.filter(t => t.id !== suggested.id);
     const waits = winningKinds(after, position.melds.length, position.visible);
     return {
       type: 'discard',
-      message: `Discard ${tileLabel(suggested)} and you're ready.`,
-      lesson: 'Ready means one tile from winning. Pick the wait with the most tiles left.',
+      message: `Discard ${tileLabel(suggested)} and you're ready.${safeLine ? ` ${safeLine}` : ''}`,
+      lesson: safe ? SAFE_LESSON : 'Ready means one tile from winning. Pick the wait with the most tiles left.',
       suggestedTileId: suggested.id,
       tileClassifications,
       isTenpai: true,
       tenpaiWaits: waits.map(w => w.tile.nameEnglish),
       details: [
         winLine(waits, odds),
-        ...options.slice(1).filter(o => o.shanten === 0).slice(0, 2)
+        ...options.filter(o => o !== best && o.shanten === 0).slice(0, 2)
           .map(o => `Or discard ${tileLabel(o.tile)}: win on ${helpfulNames(o.kinds)}, ${o.tiles} tiles, ${o.nextDraw}% next draw.`),
         ...scoringLine(after, waits, position, player.flowers, minFaan),
         countingLine(odds, best.tiles),
@@ -363,13 +368,17 @@ function buildDiscardAdvice(
   const role = tileRole(suggested, position.hand, position);
   return {
     type: 'discard',
-    message: `Discard ${tileLabel(suggested)}: ${role.breaks ? `${role.short}, but that costs the fewest tiles` : role.short}.`,
-    lesson: role.lesson,
+    message: safe
+      ? `Discard ${tileLabel(suggested)}. ${safeLine}`
+      : `Discard ${tileLabel(suggested)}: ${role.breaks ? `${role.short}, but that costs the fewest tiles` : role.short}.`,
+    lesson: safe ? SAFE_LESSON : role.lesson,
     suggestedTileId: suggested.id,
     tileClassifications,
     details: [
       afterLine(best, odds),
-      ...solidChoices(options).filter(o => o !== best).slice(0, 2).map(o => altLine(o, best, position)),
+      ...(safe
+        ? [`${tileLabel(fastest.tile)} is just as fast${fastest.tiles > safe.tiles ? ` and leaves more tiles that help (${fastest.tiles} against ${safe.tiles})` : ''}, but fewer of its copies are in sight.`]
+        : solidChoices(options).filter(o => o !== best).slice(0, 2).map(o => altLine(o, best, position))),
       ...(best.tiles > 0 ? [countingLine(odds, best.tiles)] : []),
       ...(minFaan > 0 ? [faanSummary(faanPicture(position, player.flowers), minFaan)] : []),
       ...(defense ? [defense] : []),
@@ -397,8 +406,8 @@ function classifyDiscards(options: DiscardOption[], hand: Tile[]): TileClassific
     .map(t => ({ tileId: t.id, color: colorByKind.get(kindOf(t)) ?? 'neutral' }));
 }
 
-function discardRows(options: DiscardOption[], position: Position): TutorOption[] {
-  return options.slice(0, 6).map((o, i) => {
+function discardRows(options: DiscardOption[], position: Position, pick: DiscardOption): TutorOption[] {
+  return options.slice(0, 6).map(o => {
     const role = tileRole(o.tile, position.hand, position);
     const notes = [
       role.breaks ? role.short.replace(/^it /, '') : null,
@@ -410,7 +419,7 @@ function discardRows(options: DiscardOption[], position: Position): TutorOption[
       tiles: o.tiles,
       nextDraw: o.nextDraw,
       ...(o.tiles > 0 && o.kinds.length <= LIST_KINDS ? { helps: helpfulNames(o.kinds) } : {}),
-      ...(i === 0 ? { best: true } : {}),
+      ...(o === pick ? { best: true } : {}),
       ...(notes.length ? { note: notes.join('; ') } : {}),
     };
   });
@@ -421,25 +430,59 @@ function discardRows(options: DiscardOption[], position: Position): TutorOption[
  * safety here is about copies: the more of a tile you can see, the fewer
  * ways an opponent can be waiting on it.
  */
-function defenseNote(
+const SAFE_LESSON = 'When someone looks close, throw tiles that are already showing.';
+
+function threatsTo(gameState: GameState, playerIndex: number) {
+  return gameState.players.filter((p, i) => i !== playerIndex && isOpponentDangerous(gameState, i));
+}
+
+/**
+ * The throw to make when an opponent looks close: of the tiles that keep the
+ * hand just as close to winning, the one with the most copies in sight.
+ * Undefined when nobody looks close or the fastest throw is already as safe.
+ * The review judges against the same pick, so the two never disagree.
+ */
+export function safeThrow(
   gameState: GameState,
   playerIndex: number,
   options: DiscardOption[],
   position: Position,
-): string | null {
-  const threats = gameState.players.filter((p, i) => i !== playerIndex && isOpponentDangerous(gameState, i));
-  if (threats.length === 0) return null;
+): DiscardOption | undefined {
+  if (threatsTo(gameState, playerIndex).length === 0) return undefined;
   const seen = (o: DiscardOption) => position.visible[kindOf(o.tile)];
-  const best = options[0];
+  const fastest = options[0];
   const safest = options
-    .filter(o => o.shanten === best.shanten)
+    // Never throw a ready hand onto a dead wait for safety's sake.
+    .filter(o => o.shanten === fastest.shanten && (o.tiles > 0 || fastest.tiles === 0))
     .sort((a, b) => seen(b) - seen(a) || b.tiles - a.tiles)[0];
+  return safest && seen(safest) > seen(fastest) ? safest : undefined;
+}
+
+/** One sentence on why the safe throw beats the fastest one. */
+export function safeReason(
+  gameState: GameState,
+  playerIndex: number,
+  safe: DiscardOption,
+  fastest: DiscardOption,
+  position: Position,
+): string {
+  const threats = threatsTo(gameState, playerIndex);
   const names = joinOr(threats.map(p => p.name));
-  let note = `**Careful:** ${names} ${threats.length > 1 ? 'look' : 'looks'} close to winning. ${tileLabel(best.tile)} has ${seen(best)} of 4 copies in sight.`;
-  if (safest && kindOf(safest.tile) !== kindOf(best.tile) && seen(safest) > seen(best)) {
-    note += ` Safer: ${tileLabel(safest.tile)} (${seen(safest)} of 4 in sight), same distance from winning.`;
-  }
-  return `${note} The more copies you can see, the fewer ways they can be waiting on it.`;
+  const seen = (o: DiscardOption) => position.visible[kindOf(o.tile)];
+  const copies = (n: number) => (n === 4 ? 'all 4 copies' : `${n} of the 4 copies`);
+  return `${names} ${threats.length > 1 ? 'look' : 'looks'} close to winning, and ${copies(seen(safe))} of ${tileLabel(safe.tile)} are in sight against ${seen(fastest)} of ${tileLabel(fastest.tile)}. It keeps you just as close to winning, and fewer players can be waiting on it.`;
+}
+
+function defenseNote(
+  gameState: GameState,
+  playerIndex: number,
+  pick: DiscardOption,
+  position: Position,
+): string | null {
+  const threats = threatsTo(gameState, playerIndex);
+  if (threats.length === 0) return null;
+  const names = joinOr(threats.map(p => p.name));
+  return `**Careful:** ${names} ${threats.length > 1 ? 'look' : 'looks'} close to winning. ${tileLabel(pick.tile)} has ${position.visible[kindOf(pick.tile)]} of 4 copies in sight. The more copies you can see, the fewer ways they can be waiting on it.`;
 }
 
 /* ── Claims ──────────────────────────────────────────────────────────── */

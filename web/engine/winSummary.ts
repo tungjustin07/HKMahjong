@@ -99,7 +99,7 @@ export function summarizeWin(state: GameState, humanPlayerId: string): WinSummar
       lines.push(`${winner} ${how}${what}.`);
       const leftIndex = (winnerIndex + state.players.length - 1) % state.players.length;
       if (won?.kind === 'run' && from && state.players.indexOf(from) !== leftIndex) {
-        lines.push('A run can normally only be claimed from the player on your left, but a tile that **wins** the hand can be taken from anyone, even to finish a run.');
+        lines.push('A run can normally only be claimed from the player to the left, but a tile that **wins** the hand can be taken from anyone, even to finish a run.');
       }
     }
   }

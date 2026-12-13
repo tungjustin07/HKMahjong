@@ -110,3 +110,41 @@ it('shows the winning hand split into sets, with the winning tile', () => {
   expect(section).toHaveTextContent('Run · winning tile');
   expect(section).toHaveTextContent("You won on Hana's discard of 6 Dot, finishing the 4-5-6 Dot run.");
 });
+
+it('answers a typed question about a move of the hand', () => {
+  const hand: Tile[] = [
+    dot(4), dot(4, 2), dot(7), dot(9), bam(1), bam(4), bam(4, 2), bam(4, 3),
+    bam(6), bam(7), bam(9), char(6), char(6, 2), dragonTile(DragonTile.GREEN),
+  ];
+  const before = makeState('review-ask', [makePlayer({ id: 'me', name: 'You', hand }), ...rivals()]);
+  recordMove(before, 'me', { type: 'DISCARD', tile: hand[8] }); // 6 Bamboo
+  const onContinue = vi.fn();
+  render(<GuidedHandReview gameState={{ ...before, phase: GamePhase.FINISHED, winnerId: 'p2' }} humanPlayerId="me" onContinue={onContinue} />);
+
+  const box = screen.getByRole('region', { name: 'Ask about this hand' });
+  const input = screen.getByRole('textbox', { name: 'Your question' });
+  fireEvent.keyDown(input, { key: 'w' }); // typing holds the next hand
+  fireEvent.change(input, { target: { value: 'why move 1?' } });
+  fireEvent.submit(input.closest('form')!);
+  expect(box).toHaveTextContent('Move 1: Discarded 6 Bamboo (OK)');
+  expect(box).toHaveTextContent('Better: Discard 1 Bamboo.');
+  expect(screen.getByText('Auto next hand paused.')).toBeInTheDocument();
+});
+
+it('lets the player question or push back on any single move', () => {
+  const hand: Tile[] = [
+    dot(4), dot(4, 2), dot(7), dot(9), bam(1), bam(4), bam(4, 2), bam(4, 3),
+    bam(6), bam(7), bam(9), char(6), char(6, 2), dragonTile(DragonTile.GREEN),
+  ];
+  const before = makeState('review-move-ask', [makePlayer({ id: 'me', name: 'You', hand }), ...rivals()]);
+  recordMove(before, 'me', { type: 'DISCARD', tile: hand[8] }); // 6 Bamboo, where 1 Bamboo was better
+  render(<GuidedHandReview gameState={{ ...before, phase: GamePhase.FINISHED, winnerId: 'p2' }} humanPlayerId="me" onContinue={() => {}} />);
+
+  const toggle = screen.getByRole('button', { name: 'Ask about move 1' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  const box = screen.getByRole('region', { name: 'Ask about move 1' });
+  fireEvent.click(screen.getByRole('button', { name: 'I think 6 Bamboo was fine' }));
+  expect(box).toHaveTextContent('The review stands: 1 Bamboo was the better throw.');
+  expect(box).not.toHaveTextContent('%');
+});

@@ -15,6 +15,24 @@ interface Exchange {
  * keyboard's mic. The answers are worked out from the position, newest first.
  */
 export default function AskBox(ctx: AskContext) {
+  return (
+    <QuestionBox
+      label="Ask about this move"
+      placeholder="Ask why, e.g. why not 5 Dot?"
+      chips={suggestedQuestions(ctx)}
+      answer={q => answerQuestion(q, ctx)}
+    />
+  );
+}
+
+/** A question box with one-tap suggestions; `answer` turns a question into lines. */
+export function QuestionBox({ label, placeholder, chips, answer, className = 'mt-3 space-y-2 border-t border-border/60 pt-2' }: {
+  label: string;
+  placeholder: string;
+  chips: string[];
+  answer: (question: string) => string[];
+  className?: string;
+}) {
   const [question, setQuestion] = useState('');
   const [log, setLog] = useState<Exchange[]>([]);
   const nextId = useRef(0);
@@ -25,7 +43,7 @@ export default function AskBox(ctx: AskContext) {
   const ask = (text: string) => {
     const q = text.trim();
     if (!q) return;
-    const entry = { id: nextId.current++, question: q, answer: answerQuestion(q, ctx) };
+    const entry = { id: nextId.current++, question: q, answer: answer(q) };
     setLog(prev => [entry, ...prev].slice(0, 4));
     setQuestion('');
   };
@@ -35,9 +53,9 @@ export default function AskBox(ctx: AskContext) {
   };
 
   return (
-    <section aria-label="Ask about this move" className="mt-3 space-y-2 border-t border-border/60 pt-2">
+    <section aria-label={label} className={className}>
       <div className="flex flex-wrap gap-1.5">
-        {suggestedQuestions(ctx).map(chip => (
+        {chips.map(chip => (
           <button
             key={chip}
             type="button"
@@ -54,7 +72,7 @@ export default function AskBox(ctx: AskContext) {
           value={question}
           onChange={e => setQuestion(e.target.value)}
           aria-label="Your question"
-          placeholder="Ask why, e.g. why not 5 Dot?"
+          placeholder={placeholder}
           enterKeyHint="send"
           autoComplete="off"
           className="min-h-10 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-base"
