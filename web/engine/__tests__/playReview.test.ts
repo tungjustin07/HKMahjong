@@ -113,6 +113,29 @@ describe('reviewPlay', () => {
     expect(move.story).toContain('**When someone looks close');
   });
 
+  it('names the safer tile, never the tile that lost, as the better throw', () => {
+    const { decision, state } = discardDecision(h => h[4]); // 1 Bamboo, the fastest throw
+    const final = { ...state, winnerId: 'p1', isSelfDrawn: false, winningTile: decision.action.type === 'DISCARD' ? decision.action.tile : undefined };
+    const review = reviewPlay([decision], final, 0);
+    const move = review.moves[0];
+    expect(move.verdict).toBe('mistake');
+    expect(move.better).toBe('Discard 4 Bamboo');
+    expect(move.story).toContain('4 Bamboo would have cost you some speed');
+    expect(review.lowlights[0]).toMatch(/^Move 1: Discarded 1 Bamboo \(better: Discard 4 Bamboo\)/);
+  });
+
+  it('calls a deal-in bad luck when nothing in hand was safer', () => {
+    const { decision, state } = discardDecision(h => h[4]);
+    // Two more 1 Bamboo on the table: 3 of 4 in sight, as safe as anything held.
+    const seen = { ...state, discardPile: [bam(1, 2), bam(1, 3)] };
+    const d = { ...decision, state: seen };
+    const final = { ...seen, winnerId: 'p1', isSelfDrawn: false, winningTile: decision.action.type === 'DISCARD' ? decision.action.tile : undefined };
+    const move = reviewPlay([d], final, 0).moves[0];
+    expect(move).toMatchObject({ dealtIn: true, verdict: 'ok' });
+    expect(move.better).toBeUndefined();
+    expect(move.story).toContain('Nothing in your hand was clearly safer: 3 of the 4 copies of 1 Bamboo were in sight');
+  });
+
   it('scores a pass against the claim the tutor would make', () => {
     const tiles = [dragonTile(DragonTile.RED), dragonTile(DragonTile.RED, 2), dot(2), dot(3), bam(5), bam(6),
       char(1), char(2), char(3), char(7), char(8), dot(9), dot(9, 2)];

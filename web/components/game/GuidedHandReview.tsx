@@ -5,9 +5,11 @@ import Link from 'next/link';
 import type { GameState } from '@/models/GameState';
 import { reviewPlay } from '@/engine/playReview';
 import { summarizeWin } from '@/engine/winSummary';
+import { answerReviewQuestion, reviewQuestions } from '@/engine/askReview';
 import { movesFor } from '@/lib/decisionLog';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
-import { GameResultsOverlay, GameResultsSheet } from './GameResultsChrome';
+import { GameResultsOverlay, GameResultsSectionLabel, GameResultsSheet } from './GameResultsChrome';
+import { QuestionBox } from './AskBox';
 import PlayByPlay from './PlayByPlay';
 import WinningHand from './WinningHand';
 
@@ -30,6 +32,10 @@ export default function GuidedHandReview({ gameState, humanPlayerId, onContinue,
     [gameState, index],
   );
   const win = useMemo(() => summarizeWin(gameState, humanPlayerId), [gameState, humanPlayerId]);
+  const askCtx = useMemo(
+    () => (review && review.moves.length > 0 ? { review, finalState: gameState, playerIndex: index, win } : null),
+    [review, gameState, index, win],
+  );
   const winner = gameState.players.find(p => p.id === gameState.winnerId);
   const outcome = !winner ? 'Draw: the wall ran out' : winner.id === humanPlayerId ? 'You won' : `${winner.name} won`;
 
@@ -68,6 +74,18 @@ export default function GuidedHandReview({ gameState, humanPlayerId, onContinue,
           <PlayByPlay review={review} outcome={outcome} expanded winNote={win?.lines[1]} />
         ) : (
           <p className="mb-4 font-sans text-sm">{outcome}. No moves of yours were recorded this hand.</p>
+        )}
+        {askCtx && (
+          <div className="mb-4 text-left font-sans text-xs md:text-sm">
+            <GameResultsSectionLabel>Ask about this hand</GameResultsSectionLabel>
+            <QuestionBox
+              label="Ask about this hand"
+              placeholder="e.g. why was move 5 a mistake?"
+              chips={reviewQuestions(askCtx)}
+              answer={q => answerReviewQuestion(q, askCtx)}
+              className="space-y-2"
+            />
+          </div>
         )}
         {levelNote && <p className="mb-1 text-center font-sans text-sm font-semibold text-highlight">{levelNote}</p>}
         <p role="status" className="mb-2 text-center font-sans text-xs text-muted-foreground">

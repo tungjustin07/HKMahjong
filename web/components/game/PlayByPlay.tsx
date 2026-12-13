@@ -69,7 +69,8 @@ export default function PlayByPlay({ review, outcome, expanded = false, winNote 
                 <span className={`rounded px-1.5 py-px text-[10px] uppercase tracking-wide ${VERDICT[m.verdict].cls}`}>
                   {VERDICT[m.verdict].label}
                 </span>
-                <span className="tabular-nums">{m.efficiency}%</span>
+                {/* A throw that lost the hand isn't judged on speed: the % would read as praise. */}
+                {m.dealtIn ? <span className="font-semibold text-accent">Dealt in</span> : <span className="tabular-nums">{m.efficiency}%</span>}
                 <span className="text-muted-foreground">{m.wallLeft} in wall · {away(m.shanten)}</span>
               </div>
               {/* Best and good moves need no explanation: the move line is enough. */}
