@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compareThrows, efficiencyScore, lostDraws, reviewPlay, RecordedDecision } from '../playReview';
+import { compareThrows, countedDraws, efficiencyScore, reviewPlay, RecordedDecision } from '../playReview';
 import { GamePhase, GameState, Player } from '@/models/GameState';
 import { DragonTile, Tile, WindTile } from '@/models/Tile';
 import { kindOf } from '../efficiency';
@@ -70,15 +70,17 @@ describe('reviewPlay', () => {
     const { story } = reviewPlay([decision], state, 0).moves[0];
     expect(story).toContain('6 Bamboo is part of your 6-7 Bamboo');
     expect(story).toContain('1 Bamboo was the tile to let go: it has no pair or run partner.');
-    expect(story).toContain('drawing 5 Bamboo would have moved you forward. Once 6 Bamboo was gone, that draw did nothing for you.');
+    expect(story).toContain('a 5 (4 left) or an 8 (4 left) finishes the run (two ways in, 8 copies in all)');
+    expect(story).toContain('Counting only copies not yet in sight, throwing 1 Bamboo left 16 tiles that help and throwing 6 Bamboo left 12.');
+    expect(story).toContain('With 6 Bamboo still in your hand, drawing 5 Bamboo (4 left) would have moved you forward (4 copies).');
     expect(story).toContain('**Throw lone 1s and 9s early');
     expect(story).not.toMatch(/%|helpful tiles/);
   });
 
-  it('names a few lost draws and counts the rest when the list runs long', () => {
-    expect(lostDraws([{ tile: dot(5) }, { tile: bam(2) }])).toBe('drawing 5 Dot or 2 Bamboo');
-    const many = [dot(5), dot(6), bam(7), char(2), char(4), windTile(WindTile.EAST)].map(tile => ({ tile }));
-    expect(lostDraws(many)).toBe('6 different draws, such as 5 Dot, 6 Dot and 7 Bamboo,');
+  it('names draws with the copies still out of sight, and totals them', () => {
+    expect(countedDraws([{ tile: dot(5), left: 1 }, { tile: bam(2), left: 3 }])).toBe('5 Dot (1 left) or 2 Bamboo (3 left)');
+    const many = [dot(5), dot(6), bam(7), char(2)].map(tile => ({ tile, left: 2 }));
+    expect(countedDraws(many)).toBe('4 kinds of tile, such as 5 Dot (2 left), 6 Dot (2 left) and 7 Bamboo (2 left)');
   });
 
   it('ends a setback from breaking a pair on the pair lesson', () => {

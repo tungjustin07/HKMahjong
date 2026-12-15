@@ -12,7 +12,7 @@ import { Tile, TileType } from '@/models/Tile';
 import { AvailableClaim, GameAction } from './types';
 import { canDeclareSelfDrawnWin } from './turnManager';
 import { isOpponentDangerous } from './ai/aiUtils';
-import { ClaimChoice, DiscardOption, Position, analyzeDiscards, kindOf, positionFromState, tileLabel } from './efficiency';
+import { ClaimChoice, DiscardOption, Position, analyzeDiscards, drawChance, kindOf, positionFromState, seenTiles, tileLabel, unseenCount } from './efficiency';
 import { awayText, capitalize, claimLabel, compareTiles, tileRole } from './coachText';
 import { judgeClaims, minFaanOf, safeReason, safeThrow } from './tutor';
 
@@ -199,9 +199,17 @@ const names = (kinds: { tile: Tile }[], joiner = 'or') => {
 };
 
 /** The draws a throw stopped from helping. Early in a hand the list runs long: name a few and count the rest. */
-export function lostDraws(lost: { tile: Tile }[]): string {
-  return lost.length <= 4 ? `drawing ${names(lost)}` : `${lost.length} different draws, such as ${names(lost.slice(0, 3), 'and')},`;
+
+/** "2 Dot (1 left) or 5 Dot (3 left)": draws named with the copies still out of sight. */
+export function countedDraws(kinds: { tile: Tile; left: number }[]): string {
+  const named = (list: typeof kinds, joiner: string) => {
+    const parts = list.map(k => `${tileLabel(k.tile)} (${k.left} left)`);
+    return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} ${joiner} ${parts[parts.length - 1]}`;
+  };
+  return kinds.length <= 3 ? named(kinds, 'or') : `${kinds.length} kinds of tile, such as ${named(kinds.slice(0, 3), 'and')}`;
 }
+
+const copiesIn = (kinds: { left: number }[]) => kinds.reduce((sum, k) => sum + k.left, 0);
 
 /** What the throw did to the hand, told as what you were holding and what it cost, not as odds. */
 function discardStory(tile: Tile, chosen: DiscardOption, best: DiscardOption, position: Position): string {
@@ -214,12 +222,15 @@ function discardStory(tile: Tile, chosen: DiscardOption, best: DiscardOption, po
   if (chosen.shanten > best.shanten) {
     parts.push(`Throwing ${bestLabel} would have left you ${awayText(best.shanten)}. Throwing ${label} left you ${awayText(chosen.shanten)}, so you needed an extra good draw just to get back to where you were.`);
   } else {
+    // Count both sides from what was in sight on the table, so the verdict can be checked.
     const kept = new Set(chosen.kinds.map(k => kindOf(k.tile)));
+    const bestKinds = new Set(best.kinds.map(k => kindOf(k.tile)));
     const lost = best.kinds.filter(k => !kept.has(kindOf(k.tile)));
-    const draws = lostDraws(lost);
-    parts.push(lost.length
-      ? `Both throws left you ${awayText(best.shanten)}, but with ${label} still in your hand, ${draws} would have moved you forward. Once ${label} was gone, ${lost.length === 1 ? 'that draw did' : 'those draws did'} nothing for you.`
-      : `Both throws left you ${awayText(best.shanten)} and wanted much the same tiles, but more copies of the ones ${label} left you waiting on were already on the table.`);
+    const gained = chosen.kinds.filter(k => !bestKinds.has(kindOf(k.tile)));
+    parts.push(`Both throws left you ${awayText(best.shanten)}. Counting only copies not yet in sight, throwing ${bestLabel} left ${best.tiles} tiles that help and throwing ${label} left ${chosen.tiles}.`);
+    if (lost.length) parts.push(`With ${label} still in your hand, drawing ${countedDraws(lost)} would have moved you forward (${copiesIn(lost)} copies).`);
+    if (gained.length) parts.push(`Your throw kept ${countedDraws(gained)} useful instead (${copiesIn(gained)} copies).`);
+    if (!lost.length && !gained.length) parts.push(`Both wanted the same tiles, but more copies of the ones ${label} left you waiting on were already on the table.`);
   }
   // A loose tile to throw instead is the lesson; failing that, breaking a pair or set that cost a step.
   const brokePairOrSet = thrown.breaks && /pair|set/.test(thrown.short) && chosen.shanten > best.shanten;
@@ -264,6 +275,57 @@ export function compareThrows(d: RecordedDecision, a: number, b: number): ThrowC
   const aFirst = oa.shanten < ob.shanten || (oa.shanten === ob.shanten && oa.tiles > ob.tiles);
   const [better, worse] = aFirst ? [oa, ob] : [ob, oa];
   return { better, story: discardStory(worse.tile, worse, better, position) };
+}
+
+/**
+ * Two throws recounted from what was on the table at that moment: the tiles
+ * that help after each, how many copies of each were still out of sight and
+ * where the others were. For checking a verdict, so it does give the chance.
+ */
+export function recountThrows(d: RecordedDecision, a: number, b: number): string[] | null {
+  if (a === b) return null;
+  const position = positionFromState(d.state, d.playerIndex);
+  const options = analyzeDiscards(position);
+  const [oa, ob] = [a, b].map(k => options.find(o => kindOf(o.tile) === k));
+  if (!oa || !ob) return null;
+  const unseen = unseenCount(position);
+  const seen = seenTiles(d.state, d.playerIndex);
+  const where = (k: number) => {
+    const parts = [
+      seen.discarded[k] ? `${seen.discarded[k]} discarded` : '',
+      seen.inSets[k] ? `${seen.inSets[k]} in open sets` : '',
+      seen.inHand[k] ? `${seen.inHand[k]} in your hand` : '',
+    ].filter(Boolean);
+    return parts.length ? parts.join(', ') : 'none in sight';
+  };
+  const total = (o: DiscardOption) =>
+    `Throw ${tileLabel(o.tile)}: ${awayText(o.shanten)}, ${o.tiles} tiles help, about ${drawChance(o.tiles, unseen)}% on your next draw.`;
+  const onlyAfter = (o: DiscardOption, other: DiscardOption) => {
+    const theirs = new Set(other.kinds.map(k => kindOf(k.tile)));
+    return o.kinds.filter(k => !theirs.has(kindOf(k.tile)));
+  };
+  const detail = (list: DiscardOption['kinds']) => {
+    const shown = list.slice(0, 6).map(k => `${tileLabel(k.tile)} ${k.left} left (${where(kindOf(k.tile))})`).join('; ');
+    return list.length > 6 ? `${shown}; and ${list.length - 6} more` : shown;
+  };
+  const lines = [
+    `**Recount from the table at that moment.** ${unseen} tiles were out of your sight: the wall and the other three hands. Each count leaves out every copy in your hand, in the discards and in everyone's open sets.`,
+    total(oa),
+    total(ob),
+  ];
+  for (const [o, other] of [[oa, ob], [ob, oa]] as const) {
+    const only = onlyAfter(o, other);
+    if (only.length) lines.push(`Only throwing ${tileLabel(o.tile)} lets these help: ${detail(only)}.`);
+  }
+  const shared = oa.kinds.filter(k => ob.kinds.some(x => kindOf(x.tile) === kindOf(k.tile)));
+  if (shared.length) lines.push(`Both throws want ${shared.length} other kind${shared.length === 1 ? '' : 's'} of tile, ${shared.reduce((n, k) => n + k.left, 0)} copies, so those don't decide it.`);
+  const [fast, slow] = oa.shanten < ob.shanten || (oa.shanten === ob.shanten && oa.tiles > ob.tiles) ? [oa, ob] : [ob, oa];
+  lines.push(fast.shanten < slow.shanten
+    ? `So ${tileLabel(fast.tile)} was the better throw: it kept you a step closer to winning.`
+    : fast.tiles === slow.tiles
+      ? 'So the two throws were even on the count.'
+      : `So ${tileLabel(fast.tile)} was the better throw on the count: ${fast.tiles - slow.tiles} more live tiles.`);
+  return lines;
 }
 
 /** The safe same-speed throw at this move, when someone looked close. */
