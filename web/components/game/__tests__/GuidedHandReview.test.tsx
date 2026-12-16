@@ -146,5 +146,5 @@ it('lets the player question or push back on any single move', () => {
   const box = screen.getByRole('region', { name: 'Ask about move 1' });
   fireEvent.click(screen.getByRole('button', { name: 'I think 6 Bamboo was fine' }));
   expect(box).toHaveTextContent('The review stands: 1 Bamboo was the better throw.');
-  expect(box).not.toHaveTextContent('%');
+  expect(box).toHaveTextContent('Recount from the table at that moment.');
 });

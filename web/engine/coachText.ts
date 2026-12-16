@@ -82,22 +82,33 @@ function copiesHeld(tile: Tile, hand: Tile[]): number {
 const withArticle = (n: number) => (n === 8 ? `an ${n}` : `a ${n}`);
 
 /** The partial run a suited tile belongs to, and what finishes it. */
-function partialRun(tile: Tile, hand: Tile[]): { name: string; ways: string } | null {
+/** "3 left" or "none left": copies of a kind not yet in sight on the table or in your hand. */
+function leftText(n: number): string {
+  return n > 0 ? `${n} left` : 'none left';
+}
+
+function partialRun(tile: Tile, hand: Tile[], visible: number[]): { name: string; ways: string } | null {
   if (tile.number === undefined) return null;
   const n = tile.number;
   const suit = SUIT_WORD[tile.suit] ?? '';
   const has = (m: number) => hand.some(t => t.suit === tile.suit && t.number === m);
+  // Copies of the same suit at number m that nobody has shown yet.
+  const live = (m: number) => {
+    const k = kindOf({ ...tile, number: m } as Tile);
+    return Math.max(4 - (visible[k] ?? 0), 0);
+  };
 
   const adjacent = [n - 1, n + 1].find(has);
   if (adjacent !== undefined) {
     const lo = Math.min(n, adjacent);
     const hi = lo + 1;
     const needs = [lo - 1, hi + 1].filter(m => m >= 1 && m <= 9);
+    const total = needs.reduce((sum, m) => sum + live(m), 0);
     return {
       name: `${lo}-${hi} ${suit}`,
       ways: needs.length === 2
-        ? `${withArticle(needs[0])} or ${withArticle(needs[1])} finishes the run (two ways in, the strongest partial)`
-        : `only ${withArticle(needs[0])} finishes the run (one way in, because it sits at the edge)`,
+        ? `${withArticle(needs[0])} (${leftText(live(needs[0]))}) or ${withArticle(needs[1])} (${leftText(live(needs[1]))}) finishes the run (two ways in, ${total} copies in all${total <= 4 ? ', weaker than it looks' : ''})`
+        : `only ${withArticle(needs[0])} (${leftText(live(needs[0]))}) finishes the run (one way in, because it sits at the edge)`,
     };
   }
   const gap = [n - 2, n + 2].find(has);
@@ -105,7 +116,7 @@ function partialRun(tile: Tile, hand: Tile[]): { name: string; ways: string } | 
     const lo = Math.min(n, gap);
     return {
       name: `${lo}-${lo + 2} ${suit}`,
-      ways: `only ${withArticle(lo + 1)} finishes the run (one way in, the middle)`,
+      ways: `only ${withArticle(lo + 1)} (${leftText(live(lo + 1))}) finishes the run (one way in, the middle)`,
     };
   }
   return null;
@@ -143,7 +154,9 @@ export function tileRole(tile: Tile, hand: Tile[], position: Seats): TileRole {
       breaks: true,
       short: `it breaks your ${label} pair`,
       lesson: 'You need just one pair. Spare pairs are slow: they can only grow into a pung.',
-      long: `It's half of your ${label} pair. A pair can become a pung, and every winning hand needs one pair, so breaking one usually costs tiles.`,
+      long: unseenCopies > 0
+        ? `It's half of your ${label} pair. A pair can become a pung (${unseenCopies === 1 ? '1 copy' : `${unseenCopies} copies`} still unseen), and every winning hand needs one pair, so breaking one usually costs tiles.`
+        : `It's half of your ${label} pair. Every other ${label} is already in sight, so it can never become a pung, but every winning hand still needs one pair.`,
     };
   }
 
@@ -177,7 +190,7 @@ export function tileRole(tile: Tile, hand: Tile[], position: Seats): TileRole {
     };
   }
 
-  const run = partialRun(tile, hand);
+  const run = partialRun(tile, hand, position.visible);
   if (run) {
     return {
       breaks: true,

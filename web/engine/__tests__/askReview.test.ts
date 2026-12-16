@@ -67,7 +67,18 @@ describe('answerReviewQuestion', () => {
   it('argues the verdict when the player pushes back', () => {
     const lines = answerMoveQuestion(1, 'I think 9 Dot was fine', context());
     expect(lines[0]).toBe('**The review stands: 1 Bamboo was the better throw.**');
-    expect(lines[1]).toContain('Throwing 9 Dot left you 4 tiles from winning');
+    // Push-back gets the numbers recounted from the table, so the verdict can be checked.
+    expect(lines[1]).toMatch(/^\*\*Recount from the table at that moment\.\*\* \d+ tiles were out of your sight/);
+    expect(lines).toContainEqual(expect.stringMatching(/^Throw 9 Dot: 4 tiles from winning, \d+ tiles help, about \d+% on your next draw\.$/));
+    expect(lines).toContainEqual(expect.stringMatching(/^Throw 1 Bamboo: 3 tiles from winning, /));
+    expect(lines[lines.length - 1]).toBe('So 1 Bamboo was the better throw: it kept you a step closer to winning.');
+  });
+
+  it('recounts the live tiles when asked to check the numbers', () => {
+    const lines = answerMoveQuestion(2, 'recount the tiles on the table', context());
+    expect(lines[0]).toMatch(/^\*\*Recount from the table/);
+    // Where the copies already in sight sit, tile by tile.
+    expect(lines.join(' ')).toMatch(/ \d left \((\d discarded|\d in open sets|\d in your hand|none in sight)/);
   });
 
   it('explains, rather than agrees, when asked why about the tile thrown', () => {
@@ -78,9 +89,9 @@ describe('answerReviewQuestion', () => {
     expect(answerMoveQuestion(2, "that wasn't a mistake", context())[0]).toMatch(/^\*\*The review stands\.\*\* 1 Bamboo was fine for your own hand, but it won the hand for someone else\./);
   });
 
-  it('never answers with odds', () => {
+  it('explains without odds unless asked to check the numbers', () => {
     const ctx = context();
-    const questions = ['why?', 'I think it was fine', 'why not 9 bamboo', 'why not 4 dot', 'why not 1 bamboo'];
+    const questions = ['why?', 'why is this a mistake?', 'what happened here'];
     for (const n of [1, 2]) for (const q of questions) {
       expect(answerMoveQuestion(n, q, ctx).join(' '), `move ${n}: ${q}`).not.toMatch(/%/);
     }
@@ -88,7 +99,7 @@ describe('answerReviewQuestion', () => {
 
   it('offers questions and push-back for each move', () => {
     const ctx = context();
-    expect(moveQuestions(ctx.review.moves[0], ctx)).toEqual(['Why is this a mistake?', 'I think 9 Dot was fine', 'Why 1 Bamboo?']);
+    expect(moveQuestions(ctx.review.moves[0], ctx)).toEqual(['Why is this a mistake?', 'I think 9 Dot was fine', 'Why 1 Bamboo?', 'Recount the tiles']);
   });
 
   it('says when there is no such move', () => {

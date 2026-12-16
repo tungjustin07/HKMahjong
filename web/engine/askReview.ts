@@ -7,8 +7,8 @@
  */
 import { tilesIn } from './askCoach';
 import { awayText, tileRole } from './coachText';
-import { kindOf, positionFromState, prototypeOf, tileLabel } from './efficiency';
-import { compareThrows, copiesInSight, safeThrowAt, type PlayReview, type RecordedDecision, type ReviewedMove } from './playReview';
+import { analyzeDiscards, kindOf, positionFromState, prototypeOf, tileLabel } from './efficiency';
+import { compareThrows, copiesInSight, recountThrows, safeThrowAt, type PlayReview, type RecordedDecision, type ReviewedMove } from './playReview';
 import type { WinSummary } from './winSummary';
 import type { GameState } from '@/models/GameState';
 
@@ -53,6 +53,16 @@ function account(m: ReviewedMove, d: RecordedDecision | undefined, winNote?: str
   return [header(m), ...(m.better && !m.tags.includes('won') ? [`Better: ${m.better}.`] : []), ...why(m, d, winNote)];
 }
 
+/** Asking to check the numbers: "recount", "how many were left", "what about the discards". */
+const RECOUNT = /\b(odds|counts?|recount|left|recalc\w*|verify|check|exposed|table|seen|visible|discard(ed|s)?|chances?|math|numbers?|showing|dead)\b/;
+
+/** The other throw a recount weighs the thrown tile against: the better one, or the runner-up. */
+function rivalOf(d: RecordedDecision, thrown: number, alt: number | undefined): number | undefined {
+  if (alt !== undefined) return alt;
+  const position = positionFromState(d.state, d.playerIndex);
+  return analyzeDiscards(position).map(o => kindOf(o.tile)).find(k => k !== thrown);
+}
+
 /** Disagreeing with the verdict: "I think 6 Bamboo was fine", "that wasn't a mistake". */
 const PUSHBACK = /\b(fine|good|right|ok|okay|correct|disagree|wrong|not (a )?(mistake|bad)|wasn't|was not|isn't|i think|i'd|i would|should(n't)? have|better)\b/;
 
@@ -74,9 +84,20 @@ export function answerMoveQuestion(number: number, question: string, ctx: Review
   const alt = betterKind(m);
   // "Why 6 Bamboo?" asks for the reason; "I think 6 Bamboo was fine" argues with it.
   const defending = !/^\s*why\b/.test(q) && PUSHBACK.test(q) && (!kinds.length || kinds[0] === thrown);
+  const rival = rivalOf(d, thrown, alt);
+  const recount = (a: number, b: number | undefined) => (b === undefined ? [] : recountThrows(d, a, b) ?? []);
+  if (!defending && RECOUNT.test(q) && (!kinds.length || kinds[0] === thrown)) {
+    const lines = recount(thrown, rival);
+    return lines.length ? lines : account(m, d);
+  }
   if (kinds[0] === thrown && !defending) return account(m, d);
 
   if (defending) {
+    return [...defend(), ...recount(thrown, rival)];
+  }
+  return compare();
+
+  function defend(): string[] {
     if (m.dealtIn) {
       return [
         alt !== undefined ? `**The review stands.** ${thrownName} was fine for your own hand, but it won the hand for someone else.` : `**Fair point.** ${thrownName} was as safe as anything you held: it was bad luck.`,
@@ -95,32 +116,29 @@ export function answerMoveQuestion(number: number, question: string, ctx: Review
     if (!c) return account(m, d);
     if (!c.better) return [`**Fair point: ${thrownName} was just as good as ${nameOf(alt)}.**`, c.story];
     const verdict = `**The review stands: ${nameOf(alt)} was the better throw.**`;
-    // The move's note already tells this story on screen: give the gist, not a second copy.
-    return c.story === m.story ? [verdict, `In short: ${gist(c.story)}`] : [verdict, c.story];
+    // The move's note already tells this story on screen, and the recount follows.
+    return c.story === m.story ? [verdict] : [verdict, c.story];
   }
 
-  if (!kinds.length) return account(m, d);
-  const asked = kinds[0];
-  const askedName = nameOf(asked);
-  const c = compareThrows(d, asked, thrown);
-  if (!c) return [`You didn't hold ${askedName} at move ${number}, so it wasn't a choice then. You held: ${handNames(d)}.`];
-  const lines = !c.better
-    ? [`**${askedName} would have been just as good.**`, c.story]
-    : kindOf(c.better.tile) === asked
-      ? [`**Yes: ${askedName} was the better throw.**`, c.story]
-      : [`**No: ${thrownName} was the better throw here.**`, c.story];
-  if (m.dealtIn || safeThrowAt(d)) {
-    const [sa, st] = [copiesInSight(d, asked), copiesInSight(d, thrown)];
-    lines.push(sa > st
-      ? `It was also safer: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}, so fewer players could have been waiting on it.`
-      : `It was no safer, though: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}.`);
+  function compare(): string[] {
+    if (!kinds.length) return account(m, d);
+    const asked = kinds[0];
+    const askedName = nameOf(asked);
+    const c = compareThrows(d, asked, thrown);
+    if (!c) return [`You didn't hold ${askedName} at move ${number}, so it wasn't a choice then. You held: ${handNames(d)}.`];
+    const lines = !c.better
+      ? [`**${askedName} would have been just as good.**`, c.story]
+      : kindOf(c.better.tile) === asked
+        ? [`**Yes: ${askedName} was the better throw.**`, c.story]
+        : [`**No: ${thrownName} was the better throw here.**`, c.story];
+    if (m.dealtIn || safeThrowAt(d)) {
+      const [sa, st] = [copiesInSight(d, asked), copiesInSight(d, thrown)];
+      lines.push(sa > st
+        ? `It was also safer: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}, so fewer players could have been waiting on it.`
+        : `It was no safer, though: ${copies(sa, askedName)} were in sight against ${st} of ${thrownName}.`);
+    }
+    return [...lines, ...recount(asked, thrown)];
   }
-  return lines;
-}
-
-/** The sentence that says what the throw cost, from a story told by the review. */
-function gist(story: string): string {
-  return story.match(/(Throwing [^.]+ would have left you [^.]+\. Throwing [^.]+ left you [^,.]+)|(Both throws left you [^.]+\.)/)?.[0]?.replace(/,?$/, '.') ?? story;
 }
 
 function handNames(d: RecordedDecision): string {
@@ -140,6 +158,7 @@ export function moveQuestions(m: ReviewedMove, ctx: ReviewAskContext): string[] 
   return [
     m.verdict === 'best' ? `Why ${thrown}?` : `Why is this ${m.verdict === 'mistake' ? 'a mistake' : 'not the best'}?`,
     ...(alt !== undefined ? [`I think ${thrown} was fine`, `Why ${nameOf(alt)}?`] : []),
+    'Recount the tiles',
   ];
 }
 
